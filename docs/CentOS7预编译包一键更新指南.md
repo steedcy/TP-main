@@ -2,11 +2,16 @@
 
 本指南适用于使用本机预编译部署包（`outputs/airport-ai-docker-prebuilt.tar.gz`）对 CentOS 7 测试服务器进行免依赖、全自动版本更新与仿真体拉起。
 
-> **配套脚本与完整手册**：
+> **配套脚本与文档**：
+> - 首次部署手册：[CentOS7测试环境Docker部署文档.md](./CentOS7测试环境Docker部署文档.md)
 > - 本机预编译打包脚本：[scripts/package-docker-prebuilt.ps1](../scripts/package-docker-prebuilt.ps1)
 > - 服务器一键更新脚本：[scripts/docker-update.sh](../scripts/docker-update.sh)
 > - 仿真体批量拉起脚本：[scripts/docker-start-simulators.sh](../scripts/docker-start-simulators.sh)
-> - 完整更新与回滚手册：[测试服务器版本更新部署手册.md](./测试服务器版本更新部署手册.md)
+
+## 核心原则
+
+1. **严禁覆盖或重置 `/opt/airport-ai/repo/.env`**：其中保存了数据库密码与 `DEVICE_CREDENTIAL_ENCRYPTION_KEY`，切勿使用 `--force-env`。
+2. **先备份数据库，再升级容器**：`docker-update.sh` 会自动执行 `pg_dump` 备份、代码目录备份与镜像打标，支持一键回滚。
 
 ---
 
@@ -48,18 +53,27 @@ sudo bash /opt/airport-ai/repo/scripts/docker-update.sh
 ```
 
 执行后将全自动完成：
-**数据库/代码/镜像三重备份 → 保留 `.env` 清理并解压预编译包 → 免 Maven/npm 下载秒级构建重启前后端容器 → 健康检查 → 自动批量拉起全部 20 台仿真体并等待上线**。
+**数据库/代码/镜像三重备份 → 保留 `.env` 清理并解压预编译包 → 免 Maven/npm 下载秒级构建重启前后端容器 → 健康检查 → 自动批量拉起全部活跃仿真体并等待上线**。
 
 ---
 
-## 4. 常用维护与回滚命令（备查）
+## 4. 更新后核查与回滚命令（备查）
 
 ```bash
+# 查看容器状态、后端健康与 Flyway 迁移日志
+cd /opt/airport-ai/repo
+docker compose ps
+curl -s http://127.0.0.1:8080/actuator/health
+docker compose logs --tail=120 backend | grep -iE "flyway|migrated|started"
+
 # 查看历史备份时间戳
 sudo bash /opt/airport-ai/repo/scripts/docker-update.sh --list-backups
 
 # 一键回滚到指定时间戳版本（自动恢复代码、数据库与历史镜像）
 sudo bash /opt/airport-ai/repo/scripts/docker-update.sh --rollback <备份时间戳>
+
+# 若未涉及数据库结构变更、仅回滚代码与容器，可加 --skip-db-restore
+sudo bash /opt/airport-ai/repo/scripts/docker-update.sh --rollback <备份时间戳> --skip-db-restore
 
 # 仅手动批量拉起容器内所有仿真体
 sudo bash /opt/airport-ai/repo/scripts/docker-start-simulators.sh
