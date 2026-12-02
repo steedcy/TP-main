@@ -20,8 +20,8 @@ export function poiIcon(poi) {
   if (name.includes('安全保卫')) return '👮'
   if (name.includes('洗手间')) return '🚻'
   if (name.includes('饮用水')) return '🚰'
-  if (name.includes('餐饮')) return '🍽️'
-  if (name.includes('商店')) return '🛍️'
+  if (name.includes('餐饮') || name.includes('咖啡') || name.includes('餐厅') || name.includes('拉面')) return '🍽️'
+  if (name.includes('商店') || name.includes('免税') || name.includes('书店') || name.includes('便利店') || name.includes('特产')) return '🛍️'
   if (name.includes('母婴')) return '👶'
   if (name.includes('急救')) return '🏥'
   if (name.includes('电梯')) return '🛗'
@@ -29,7 +29,7 @@ export function poiIcon(poi) {
   if (name.includes('行李开包')) return '🧳'
   if (name.includes('测量')) return '⚖️'
   if (name.includes('头等舱')) return '🛋️'
-  if (name.includes('售票')) return '🎫'
+  if (name.includes('值机柜台') || name.includes('售票') || poi?.category === 'CHECKIN') return '🎫'
   if (name.includes('服务台') || name.includes('问询') || name.includes('候机厅')) return 'ℹ️'
   return POI_CATEGORIES.find(c => c.key === poi?.category)?.badge || '📍'
 }
@@ -43,8 +43,8 @@ export const DEFAULT_TERMINAL_POIS = [
   { poiCode: 'GATE_06', poiName: '6号登机口', category: 'GATE', x: 1685, y: 56, zone: '候机区-东' },
   { poiCode: 'SERVICE_DESK', poiName: '服务台', category: 'SERVICE', x: 1028, y: 135, zone: '候机区-中', linkedDeviceCode: 'SIM_DISPLAY_H2' },
   { poiCode: 'SECURITY_MAIN', poiName: '安全检查', category: 'SECURITY', x: 1037, y: 286, zone: '中央安检区' },
-  { poiCode: 'CHECKIN_WEST', poiName: '售票', category: 'SERVICE', x: 896, y: 435, zone: '值机区-西' },
-  { poiCode: 'CHECKIN_EAST', poiName: '问询', category: 'SERVICE', x: 1123, y: 435, zone: '值机区-东' },
+  { poiCode: 'CHECKIN_WEST', poiName: '西侧值机柜台', category: 'CHECKIN', x: 896, y: 435, zone: '值机区-西' },
+  { poiCode: 'CHECKIN_EAST', poiName: '东侧值机柜台', category: 'CHECKIN', x: 1123, y: 435, zone: '值机区-东' },
   { poiCode: 'MEASURE_WEST', poiName: '智能行李测量点01', category: 'MEASURE', x: 520, y: 425, zone: '值机区-西', linkedDeviceCode: 'SIM_SCANNER_W' },
   { poiCode: 'MEASURE_EAST', poiName: '智能行李测量点02', category: 'MEASURE', x: 1420, y: 425, zone: '值机区-东', linkedDeviceCode: 'SIM_SCANNER_E' },
   { poiCode: 'PET_CHANNEL', poiName: '宠物托运专用通道', category: 'SERVICE', x: 260, y: 260, zone: '中间西区' },

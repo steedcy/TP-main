@@ -35,9 +35,11 @@ public class SimulatorProperties {
         java.util.Map.entry("SECURITY_MAIN", java.util.List.of(1037.0, 286.0)),
         java.util.Map.entry("安全检查", java.util.List.of(1037.0, 286.0)),
         java.util.Map.entry("CHECKIN_WEST", java.util.List.of(896.0, 435.0)),
+        java.util.Map.entry("西侧值机柜台", java.util.List.of(896.0, 435.0)),
         java.util.Map.entry("售票", java.util.List.of(896.0, 435.0)),
         java.util.Map.entry("值机办理区(西)", java.util.List.of(896.0, 435.0)),
         java.util.Map.entry("CHECKIN_EAST", java.util.List.of(1123.0, 435.0)),
+        java.util.Map.entry("东侧值机柜台", java.util.List.of(1123.0, 435.0)),
         java.util.Map.entry("问询", java.util.List.of(1123.0, 435.0)),
         java.util.Map.entry("值机办理区(东)", java.util.List.of(1123.0, 435.0)),
         java.util.Map.entry("MEASURE_WEST", java.util.List.of(520.0, 425.0)),
@@ -55,7 +57,9 @@ public class SimulatorProperties {
         java.util.Map.entry("FAC_NURSERY_ME", java.util.List.of(1535.0, 263.0)),
         java.util.Map.entry("母婴候机室", java.util.List.of(418.0, 259.0)),
         java.util.Map.entry("FAC_LOUNGE_MW", java.util.List.of(740.0, 318.0)),
+        java.util.Map.entry("西侧候机厅", java.util.List.of(740.0, 318.0)),
         java.util.Map.entry("FAC_LOUNGE_ME", java.util.List.of(1301.0, 318.0)),
+        java.util.Map.entry("东侧候机厅", java.util.List.of(1301.0, 318.0)),
         java.util.Map.entry("候机厅", java.util.List.of(740.0, 318.0)),
         java.util.Map.entry("FAC_GUARD_ME", java.util.List.of(1379.0, 318.0)),
         java.util.Map.entry("安全保卫", java.util.List.of(1379.0, 318.0)),
@@ -76,7 +80,9 @@ public class SimulatorProperties {
         java.util.Map.entry("FAC_ESC_UP_S2", java.util.List.of(1123.0, 472.0)),
         java.util.Map.entry("FAC_STAIRS_S2", java.util.List.of(1164.0, 470.0)),
         java.util.Map.entry("SHOP_FOOD_S1", java.util.List.of(578.0, 407.0)),
+        java.util.Map.entry("味千拉面", java.util.List.of(578.0, 407.0)),
         java.util.Map.entry("SHOP_S2", java.util.List.of(1479.0, 403.0)),
+        java.util.Map.entry("罗森便利店", java.util.List.of(1479.0, 403.0)),
         java.util.Map.entry("PET_CHANNEL", java.util.List.of(260.0, 260.0)),
         java.util.Map.entry("宠物托运专用通道", java.util.List.of(260.0, 260.0)),
         java.util.Map.entry("OVERSIZE_PACKING", java.util.List.of(180.0, 318.0)),
@@ -98,11 +104,17 @@ public class SimulatorProperties {
         java.util.Map.entry("SHUTTLE_GATE", java.util.List.of(1820.0, 115.0)),
         java.util.Map.entry("远机位摆渡点", java.util.List.of(1820.0, 115.0)),
         java.util.Map.entry("SHOP_FOOD_MW1", java.util.List.of(380.0, 261.0)),
+        java.util.Map.entry("星巴克咖啡", java.util.List.of(380.0, 261.0)),
         java.util.Map.entry("SHOP_MW1", java.util.List.of(536.0, 261.0)),
+        java.util.Map.entry("中免日上免税店", java.util.List.of(536.0, 261.0)),
         java.util.Map.entry("SHOP_MW2", java.util.List.of(745.0, 257.0)),
+        java.util.Map.entry("中信书店", java.util.List.of(745.0, 257.0)),
         java.util.Map.entry("SHOP_ME1", java.util.List.of(1273.0, 257.0)),
+        java.util.Map.entry("全家便利店", java.util.List.of(1273.0, 257.0)),
         java.util.Map.entry("SHOP_ME2", java.util.List.of(1346.0, 259.0)),
+        java.util.Map.entry("航旅特产馆", java.util.List.of(1346.0, 259.0)),
         java.util.Map.entry("SHOP_FOOD_ME1", java.util.List.of(1668.0, 263.0)),
+        java.util.Map.entry("肯德基餐厅", java.util.List.of(1668.0, 263.0)),
         java.util.Map.entry("FAC_WC_MW1", java.util.List.of(151.0, 258.0)),
         java.util.Map.entry("FAC_WC_MW2", java.util.List.of(578.0, 260.0)),
         java.util.Map.entry("FAC_WC_MW3", java.util.List.of(596.0, 318.0)),
@@ -157,7 +169,7 @@ public class SimulatorProperties {
     private int heartbeatIntervalSeconds = 15;
     private int heartbeatTimeoutSeconds = 30;
     private int executionDelayMilliseconds = 500;
-    private int minRouteDurationMs = 6000;
+    private int minRouteDurationMs = 12000;
     private volatile String scenarioResult = "SUCCESS";
     private BigDecimal x = new BigDecimal("120.5");
     private BigDecimal y = new BigDecimal("88.2");

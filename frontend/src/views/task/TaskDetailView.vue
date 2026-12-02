@@ -4,7 +4,7 @@
       <a-descriptions-item label="任务编号">{{ task.taskCode }}</a-descriptions-item>
       <a-descriptions-item label="状态"><a-tag>{{ statusLabel(task.status) }}</a-tag></a-descriptions-item>
       <a-descriptions-item label="任务目标" :span="2">{{ task.taskGoal }}</a-descriptions-item>
-      <a-descriptions-item label="任务族">{{ task.taskFamily || '未指定' }}</a-descriptions-item>
+      <a-descriptions-item label="任务族">{{ taskFamilyLabel(task.taskFamily) }}</a-descriptions-item>
       <a-descriptions-item label="重规划次数">{{ task.replanUsed ? '1 / 1' : '0 / 1' }}</a-descriptions-item>
       <a-descriptions-item :label="task.status === 'COMPLETED' ? '历史失败/降级原因' : '失败/降级原因'" v-if="task.failureReason || task.downgradeReason" :span="2">
         {{ replaceCapabilityCodesInText(task.failureReason || task.downgradeReason) }}
@@ -14,8 +14,8 @@
     <!-- 对应5.4.1界面元素：解析结果、待补充问题 -->
     <a-card title="目标理解结果" style="margin-top: 16px" v-if="task.goalParsingResult || task.missingInfoQuestions?.length">
       <a-descriptions bordered :column="1" v-if="task.goalParsingResult">
-        <a-descriptions-item label="起点">{{ task.goalParsingResult.origin || '—' }}</a-descriptions-item>
-        <a-descriptions-item label="目的地">{{ task.goalParsingResult.destination || '—' }}</a-descriptions-item>
+        <a-descriptions-item label="起点">{{ poiLabel(task.goalParsingResult.origin) }}</a-descriptions-item>
+        <a-descriptions-item label="目的地">{{ poiLabel(task.goalParsingResult.destination) }}</a-descriptions-item>
         <a-descriptions-item label="约束条件">{{ (task.goalParsingResult.constraints || []).join('；') || '—' }}</a-descriptions-item>
         <a-descriptions-item label="完成条件">{{ task.goalParsingResult.completionCondition || '—' }}</a-descriptions-item>
       </a-descriptions>
@@ -136,7 +136,12 @@
             <template #bodyCell="{ column, record }">
               <template v-if="column.dataIndex === 'capabilityType'">{{ capabilityLabel(record.capabilityType) }}</template>
               <template v-else-if="column.dataIndex === 'inputParams'">
-                <code>{{ JSON.stringify(record.inputParams ?? record.paramMapping ?? {}) }}</code>
+                <div v-if="stepInputParamEntries(record).length" style="line-height: 1.6">
+                  <div v-for="(item, idx) in stepInputParamEntries(record)" :key="idx">
+                    <span style="color: #595959">{{ item.label }}：</span><span>{{ item.value }}</span>
+                  </div>
+                </div>
+                <span v-else>—</span>
               </template>
               <template v-else-if="column.key === 'paramSource'">{{ paramSourceOf(pv, record) }}</template>
               <template v-else-if="column.key === 'candidates'">{{ candidatesOf(pv, record) }}</template>
@@ -245,8 +250,8 @@
     <a-card title="事件时间线（只读，事件仅可追加不可修改删除，对应5.7.1）" style="margin-top: 16px">
       <a-timeline>
         <a-timeline-item v-for="e in events" :key="e.id">
-          {{ e.occurredAt }} - {{ e.eventType }}
-          <span v-if="e.reasonCode" style="margin-left: 6px; color: #fa8c16">（原因码: {{ e.reasonCode }}）</span>
+          {{ e.occurredAt }} - <b>{{ translateEventType(e.eventType) }}</b>
+          <span v-if="e.reasonCode" style="margin-left: 6px; color: #fa8c16">（原因：{{ translateEventReasonCode(e.reasonCode) }}）</span>
           <span v-if="e.detailSummary">：{{ replaceDeviceCodesInText(e.detailSummary) }}</span>
         </a-timeline-item>
       </a-timeline>
@@ -396,8 +401,16 @@ import { taskProgress, progressText } from '../../utils/taskProgress'
 import { templateReference, matchBasis } from '../../utils/downgradeMatch'
 import { getBaselineTemplate } from '../../api/baseline'
 import { capabilityLabel, replaceCapabilityCodesInText } from '../../constants/capability'
+import {
+  translateEventType,
+  translateEventReasonCode,
+  translateTaskFamilyName,
+  resolvePoiDisplayName,
+  formatStepInputParamEntries
+} from '../../constants/taskDisplay'
+import { listTaskDefinitions } from '../../api/taskDefinition'
 import request from '../../api/request'
-import { getTask, getTaskEvents, getPlanVersions, getContextSnapshots, getStepAssignments, clarifyTask, manualAction, terminateTask } from '../../api/task'
+import { getTask, getTaskEvents, getPlanVersions, getContextSnapshots, getStepAssignments, clarifyTask, manualAction, terminateTask, getMapLayout } from '../../api/task'
 
 const authStore = useAuthStore()
 const isOperator = computed(() => authStore.role === 'OPERATOR')
@@ -416,6 +429,20 @@ function priorPlanVersion(pv) {
 const contextSnapshots = ref([])
 const stepAssignments = ref([])
 const deviceNameMap = ref({})
+const mapPois = ref([])
+const taskDefinitions = ref([])
+
+function taskFamilyLabel(family) {
+  return translateTaskFamilyName(family, taskDefinitions.value)
+}
+
+function poiLabel(loc) {
+  return resolvePoiDisplayName(loc, mapPois.value)
+}
+
+function stepInputParamEntries(record) {
+  return formatStepInputParamEntries(record, mapPois.value)
+}
 
 function resolveDeviceName(code) {
   if (!code) return ''
@@ -468,7 +495,7 @@ const baggageTempId = computed(() => {
 })
 
 const targetCounterDisplay = computed(() => {
-  return task.value?.sceneParams?.targetCounter || '超规行李托运'
+  return poiLabel(task.value?.sceneParams?.targetCounter || '超规行李托运处')
 })
 
 const baggageNoticeText = computed(() => {
@@ -509,11 +536,13 @@ const specialAssistanceType = computed(() => {
 })
 
 const specialPassengerOrigin = computed(() => {
-  return task.value?.sceneParams?.origin || task.value?.sceneParams?.startLocation || task.value?.goalParsingResult?.origin || '未记录'
+  const raw = task.value?.sceneParams?.origin || task.value?.sceneParams?.startLocation || task.value?.goalParsingResult?.origin
+  return raw ? poiLabel(raw) : '未记录'
 })
 
 const specialPassengerDestination = computed(() => {
-  return task.value?.sceneParams?.destination || task.value?.sceneParams?.targetLocation || task.value?.goalParsingResult?.destination || '未记录'
+  const raw = task.value?.sceneParams?.destination || task.value?.sceneParams?.targetLocation || task.value?.goalParsingResult?.destination
+  return raw ? poiLabel(raw) : '未记录'
 })
 
 const specialPassengerStatusType = computed(() => {
@@ -525,7 +554,10 @@ const specialPassengerStatusType = computed(() => {
 
 const specialPassengerStatusText = computed(() => {
   if (task.value?.status === 'COMPLETED') {
-    const arrival = stepAssignments.value.find(a => a.outputParams?.arrivalLocation === specialPassengerOrigin.value
+    const arrival = stepAssignments.value.find(a =>
+      a.outputParams?.arrivalLocation
+      && (a.outputParams.arrivalLocation === specialPassengerOrigin.value
+        || poiLabel(a.outputParams.arrivalLocation) === specialPassengerOrigin.value)
       && a.outputParams?.arrivalStatus === 'ARRIVED' && a.stepStatus === 'COMPLETED')
     return arrival ? `机器人已到达会合点 ${specialPassengerOrigin.value}，陪同任务已完成。`
       : '陪同任务已完成，未记录机器人到达会合点的反馈。'
@@ -702,11 +734,13 @@ function leaveIfMissing(error) {
 }
 
 async function fetchAll() {
-  let taskResp, eventsResp, planResp, snapResp, stepResp, sitResp
+  let taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp
   try {
-    [taskResp, eventsResp, planResp, snapResp, stepResp, sitResp] = await Promise.all([
+    [taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp] = await Promise.all([
       getTask(taskId, { silent: true }), getTaskEvents(taskId), getPlanVersions(taskId), getContextSnapshots(taskId), getStepAssignments(taskId),
-      request.get('/situation/snapshot').catch(() => ({ data: { agents: [] } }))
+      request.get('/situation/snapshot').catch(() => ({ data: { agents: [] } })),
+      getMapLayout().catch(() => ({ data: { pois: [] } })),
+      listTaskDefinitions().catch(() => ({ data: [] }))
     ])
   } catch (e) {
     if (leaveIfMissing(e)) return
@@ -735,6 +769,8 @@ async function fetchAll() {
     }
   }
   deviceNameMap.value = map
+  mapPois.value = mapResp?.data?.pois || []
+  taskDefinitions.value = defResp?.data || []
   task.value = taskResp.data
   events.value = eventsResp.data
   planVersions.value = planResp.data

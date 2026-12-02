@@ -17,16 +17,25 @@ public class DeviceOnboardingWorker {
     private final DeviceAgentMapper agents;
     private final DeviceCredentialService credentials;
     private final ManagedSimulatorService simulators;
-    private final ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
-        Thread thread = new Thread(runnable, "device-onboarding");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final ExecutorService executor;
 
     public DeviceOnboardingWorker(DeviceService devices, DeviceMapper mapper, DeviceAgentMapper agents,
             DeviceCredentialService credentials, ManagedSimulatorService simulators) {
+        this(devices, mapper, agents, credentials, simulators, 8);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DeviceOnboardingWorker(DeviceService devices, DeviceMapper mapper, DeviceAgentMapper agents,
+            DeviceCredentialService credentials, ManagedSimulatorService simulators,
+            @org.springframework.beans.factory.annotation.Value("${app.device.onboarding-concurrency:8}") int concurrency) {
         this.devices = devices; this.mapper = mapper; this.agents = agents;
         this.credentials = credentials; this.simulators = simulators;
+        int poolSize = Math.max(1, concurrency);
+        this.executor = Executors.newFixedThreadPool(poolSize, runnable -> {
+            Thread thread = new Thread(runnable, "device-onboarding");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -54,14 +63,14 @@ public class DeviceOnboardingWorker {
                 if (!simulators.isAlive(event.deviceCode())) throw new IllegalStateException("仿真进程已退出，请检查仿真日志");
                 try { devices.checkConnectionReadiness(device); connected = true; break; }
                 catch (RuntimeException ex) { lastFailure = ex; }
-                Thread.sleep(500);
+                Thread.sleep(150);
             }
             if (!connected) throw new IllegalStateException(lastFailure == null ? "仿真连接超时" : lastFailure.getMessage());
             device = devices.testConnectionByCode(event.deviceCode(), event.operator());
             if (!"PASSED".equals(device.getConnectionTestStatus())) throw new IllegalStateException(device.getConnectionTestResult());
             requireActive(event.deviceCode());
             state(device, "BINDING", "连接通过，正在创建或绑定代理并等待真实心跳");
-            LocalDateTime bindingStarted = LocalDateTime.now();
+            LocalDateTime bindingStarted = LocalDateTime.now().minusNanos(5_000_000L);
             DeviceAgent agent = devices.createAgentByCode(event.deviceCode(), event.operator());
             long reportDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(device.getStatusReportInterval() + 15L);
             while (System.nanoTime() < reportDeadline) {
@@ -72,7 +81,7 @@ public class DeviceOnboardingWorker {
                     state(device, "READY", "令牌已下发，仿真体已连接并绑定代理，真实心跳已确认");
                     return;
                 }
-                Thread.sleep(250);
+                Thread.sleep(100);
             }
             throw new IllegalStateException("连接测试已通过，但代理绑定或心跳确认超时；请检查平台回调地址后重试");
         } catch (Exception ex) {

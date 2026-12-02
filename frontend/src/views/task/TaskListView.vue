@@ -31,11 +31,54 @@
       </template>
     </a-table>
 
-    <a-modal v-model:open="submitVisible" title="提交任务目标" :confirmLoading="submitting"
+    <a-modal v-model:open="submitVisible" title="提交任务目标" width="780px" :confirmLoading="submitting"
              :okButtonProps="{ disabled: !canSubmit }" @ok="handleSubmit">
       <a-form :model="form" layout="vertical">
         <a-form-item v-if="!isFlightChange" label="任务目标（自然语言，1~500字，必填）">
-          <a-textarea v-model:value="form.taskGoal" :rows="3" :maxlength="500" show-count />
+          <a-textarea ref="taskGoalInputRef" v-model:value="form.taskGoal" :rows="3" :maxlength="500" show-count
+                      placeholder="请输入任务目标，也可点击下方地图设施点位快速插入名称并关联坐标" />
+          <div v-if="selectedPois.length" class="selected-pois-bar">
+            <span class="selected-pois-label">已关联点位与坐标：</span>
+            <a-tag v-for="poi in selectedPois" :key="poi.poiCode" color="blue" closable @close="removeSelectedPoi(poi.poiCode)">
+              {{ poi.poiName }}（{{ poi.x }}, {{ poi.y }}）
+            </a-tag>
+            <a-button type="link" size="small" style="padding: 0 4px" @click="selectedPois = []">清空</a-button>
+          </div>
+          <div class="poi-picker-panel">
+            <div class="poi-picker-header">
+              <span class="poi-picker-title">当前地图设施点位（点击插入目标文本并自动关联坐标，共 {{ mapPois.length }} 个）</span>
+              <a-input v-model:value="poiSearchKeyword" size="small" allow-clear placeholder="搜索点位名称/区域" style="width: 190px" />
+            </div>
+            <div class="poi-category-bar">
+              <a-tag :color="activePoiCategory === 'ALL' ? 'processing' : 'default'"
+                     class="poi-cat-tab" @click="activePoiCategory = 'ALL'">
+                全部（{{ filteredPois.length }}）
+              </a-tag>
+              <a-tag v-for="cat in poiCategoryTabs" :key="cat.key"
+                     :color="activePoiCategory === cat.key ? 'processing' : 'default'"
+                     class="poi-cat-tab" @click="activePoiCategory = cat.key">
+                {{ cat.label }}（{{ cat.count }}）
+              </a-tag>
+            </div>
+            <div class="poi-groups-scroll">
+              <a-empty v-if="!groupedPois.length" :image-style="{ height: '32px' }" description="未找到匹配的设施点位" />
+              <div v-for="group in groupedPois" :key="group.key" class="poi-group-block">
+                <div class="poi-group-name">
+                  <span class="poi-group-dot" :style="{ backgroundColor: group.color }"></span>
+                  {{ group.label }}
+                </div>
+                <div class="poi-tag-list">
+                  <a-tag v-for="poi in group.items" :key="poi.poiCode"
+                         class="poi-item-tag"
+                         :color="isPoiSelected(poi.poiCode) ? 'blue' : undefined"
+                         :title="`${poi.poiName} | 区域：${poi.zone || '—'} | 坐标：(${poi.x}, ${poi.y}) | 编码：${poi.poiCode}`"
+                         @click="insertPoiIntoGoal(poi)">
+                    {{ poiIcon(poi) }} {{ formatPoiTagLabel(poi) }}
+                  </a-tag>
+                </div>
+              </div>
+            </div>
+          </div>
         </a-form-item>
         <a-form-item label="任务族（可不选，系统自动判定）">
           <a-select v-model:value="form.taskFamily" allow-clear>
@@ -86,8 +129,26 @@
              @cancel="clarifyTaskId = null">
       <p>系统在目标理解中发现以下信息缺失，请逐条补充后重新提交：</p>
       <a-form layout="vertical">
-        <a-form-item v-for="(q, idx) in clarifyQuestions" :key="idx" :label="q">
-          <a-input v-model:value="clarifyAnswers[q]" />
+        <a-form-item v-for="(q, idx) in clarifyQuestions" :key="idx" :label="q" :help="clarifyHint(q)">
+          <a-select v-if="q === '请补充有效的航班变更类型'" v-model:value="clarifyAnswers[q]" placeholder="请选择变更类型">
+            <a-select-option value="DELAY">延误 (DELAY)</a-select-option>
+            <a-select-option value="EARLY">提前 (EARLY)</a-select-option>
+            <a-select-option value="GATE_CHANGE">登机口变更 (GATE_CHANGE)</a-select-option>
+            <a-select-option value="CANCEL">取消 (CANCEL)</a-select-option>
+          </a-select>
+          <a-date-picker v-else-if="q === '请补充原计划时间' || q === '请补充变更后的航班时间'"
+                         v-model:value="clarifyAnswers[q]" show-time value-format="YYYY-MM-DDTHH:mm:ss"
+                         style="width: 100%" placeholder="请选择日期时间" />
+          <a-auto-complete v-else-if="q === '请补充变更后的登机口'"
+                           v-model:value="clarifyAnswers[q]"
+                           :options="presetGates.map((g) => ({ value: g }))"
+                           placeholder="请选择预置登机口或输入登机口编号" />
+          <a-textarea v-else-if="q === '请补充航班变更内容'"
+                      v-model:value="clarifyAnswers[q]" :rows="2" :maxlength="200" show-count
+                      placeholder="1~200字，例如因天气原因延误30分钟" />
+          <a-input v-else v-model:value="clarifyAnswers[q]"
+                   :maxlength="q === '请补充航班号' ? 10 : 500"
+                   :placeholder="clarifyHint(q) || '请输入补充信息'" />
         </a-form-item>
       </a-form>
       <a-button danger block @click="handleClarifyCancel">放弃并取消任务</a-button>
@@ -96,12 +157,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { listTasks, submitTask, clarifyTask, cancelTask } from '../../api/task'
+import { listTasks, submitTask, clarifyTask, cancelTask, getMapLayout } from '../../api/task'
 import { todayRange, shouldDefaultToToday, buildListParams, formatLocal, statusTagColor, rowClassName } from '../../utils/taskListView'
 import { dynamicSceneFields, initialSceneValues, validateSceneValues, buildSceneParams } from '../../utils/sceneParams'
+import { DEFAULT_TERMINAL_POIS, POI_CATEGORIES, poiIcon } from '../../utils/terminalMap'
 import { listTaskDefinitions } from '../../api/taskDefinition'
 
 const route = useRoute()
@@ -115,6 +177,114 @@ const filterGoalKeyword = ref(route.query.goalKeyword || '')
 // 范围选择器按字符串取值（valueFormat），不引入额外的日期库
 const filterTimeRange = ref(shouldDefaultToToday(route.query) ? todayRange().map(formatLocal) : [])
 const form = reactive({ taskGoal: '', taskFamily: undefined })
+const taskGoalInputRef = ref(null)
+const mapPois = ref([])
+const selectedPois = ref([])
+const poiSearchKeyword = ref('')
+const activePoiCategory = ref('ALL')
+
+async function fetchMapPois() {
+  try {
+    const resp = await getMapLayout()
+    const pois = resp?.data?.pois
+    mapPois.value = Array.isArray(pois) && pois.length ? pois : DEFAULT_TERMINAL_POIS
+  } catch {
+    if (!mapPois.value.length) mapPois.value = DEFAULT_TERMINAL_POIS
+  }
+}
+
+watch(submitVisible, (open) => {
+  if (open) fetchMapPois()
+})
+
+const duplicatePoiNames = computed(() => {
+  const counts = {}
+  for (const p of mapPois.value) {
+    const name = String(p?.poiName || '')
+    counts[name] = (counts[name] || 0) + 1
+  }
+  return new Set(Object.entries(counts).filter(([, c]) => c > 1).map(([k]) => k))
+})
+
+function formatPoiTagLabel(poi) {
+  const name = poi?.poiName || poi?.poiCode || ''
+  if (duplicatePoiNames.value.has(name) && poi?.zone) {
+    return `${name}·${poi.zone}`
+  }
+  return name
+}
+
+const filteredPois = computed(() => {
+  const kw = poiSearchKeyword.value.trim().toLowerCase()
+  if (!kw) return mapPois.value
+  return mapPois.value.filter((p) =>
+    String(p.poiName || '').toLowerCase().includes(kw)
+    || String(p.zone || '').toLowerCase().includes(kw)
+    || String(p.poiCode || '').toLowerCase().includes(kw)
+  )
+})
+
+const poiCategoryTabs = computed(() =>
+  POI_CATEGORIES.map((cat) => ({
+    ...cat,
+    count: filteredPois.value.filter((p) => p.category === cat.key).length
+  })).filter((cat) => cat.count > 0)
+)
+
+const groupedPois = computed(() => {
+  const cats = activePoiCategory.value === 'ALL'
+    ? POI_CATEGORIES
+    : POI_CATEGORIES.filter((c) => c.key === activePoiCategory.value)
+  return cats.map((cat) => ({
+    ...cat,
+    items: filteredPois.value.filter((p) => p.category === cat.key)
+  })).filter((g) => g.items.length > 0)
+})
+
+function isPoiSelected(poiCode) {
+  return selectedPois.value.some((p) => p.poiCode === poiCode)
+}
+
+function removeSelectedPoi(poiCode) {
+  selectedPois.value = selectedPois.value.filter((p) => p.poiCode !== poiCode)
+}
+
+function insertPoiIntoGoal(poi) {
+  const insertText = poi.poiName || poi.poiCode
+  const current = form.taskGoal || ''
+  const textareaEl = taskGoalInputRef.value?.resizableTextArea?.textArea || taskGoalInputRef.value?.$el?.querySelector?.('textarea')
+  let nextText
+  let nextCursor
+  if (textareaEl && typeof textareaEl.selectionStart === 'number') {
+    const start = textareaEl.selectionStart
+    const end = textareaEl.selectionEnd ?? start
+    nextText = (current.slice(0, start) + insertText + current.slice(end)).slice(0, 500)
+    nextCursor = Math.min(start + insertText.length, nextText.length)
+  } else {
+    nextText = (current + insertText).slice(0, 500)
+    nextCursor = nextText.length
+  }
+  form.taskGoal = nextText
+  if (!isPoiSelected(poi.poiCode)) {
+    selectedPois.value = [
+      ...selectedPois.value,
+      {
+        poiCode: poi.poiCode,
+        poiName: poi.poiName,
+        category: poi.category,
+        zone: poi.zone || '',
+        x: Number(poi.x),
+        y: Number(poi.y)
+      }
+    ]
+  }
+  nextTick(() => {
+    if (textareaEl) {
+      textareaEl.focus()
+      textareaEl.setSelectionRange(nextCursor, nextCursor)
+    }
+  })
+}
 const flight = reactive({ flightNumber: '', changeType: undefined, originalTime: null, newTime: null,
   originalGate: undefined, newGate: undefined, changeDescription: '' })
 const presetGates = ['GATE_01', 'GATE_02', 'GATE_03', 'GATE_04', 'GATE_05', 'GATE_06', '1号登机口', '2号登机口', '3号登机口', '4号登机口', '5号登机口', '6号登机口']
@@ -171,8 +341,22 @@ const clarifyQuestions = ref([])
 const clarifyAnswers = reactive({})
 
 const allQuestionsAnswered = computed(() =>
-  clarifyQuestions.value.length > 0 && clarifyQuestions.value.every((q) => clarifyAnswers[q]?.trim())
+  clarifyQuestions.value.length > 0 && clarifyQuestions.value.every((q) => String(clarifyAnswers[q] ?? '').trim())
 )
+
+function clarifyHint(q) {
+  const hints = {
+    '请补充航班号': '填写规则：2~10位字符（字母或数字，例如 CA1234）',
+    '请补充有效的航班变更类型': '填写规则：请选择 延误 / 提前 / 登机口变更 / 取消',
+    '请补充原计划时间': '填写规则：日期时间，格式 YYYY-MM-DDTHH:mm:ss',
+    '请补充变更后的航班时间': '填写规则：日期时间，格式 YYYY-MM-DDTHH:mm:ss',
+    '请补充变更后的登机口': '填写规则：可从预置登机口选择或输入登机口编号（如 GATE_04）',
+    '请补充航班变更内容': '填写规则：1~200字，简述变更原因或具体变更说明',
+    '请补充协助类型（如轮椅、视障或听障陪同）': '填写规则：如 轮椅协助、视障陪同、听障陪同',
+    '请补充行李当前所在位置': '填写规则：如 值机西区、MEASURE_WEST、ENTRANCE_02'
+  }
+  return hints[q] || undefined
+}
 
 function statusLabel(status) {
   return statusOptions.find((s) => s.key === status)?.label || status
@@ -218,7 +402,21 @@ async function handleSubmit() {
   submitting.value = true
   try {
     const payload = isFlightChange.value ? flightPayload() : { taskGoal: form.taskGoal, taskFamily: form.taskFamily }
-    if (!isFlightChange.value && dynamicFields.value.length) payload.sceneParams = buildSceneParams(dynamicFields.value, sceneValues)
+    if (!isFlightChange.value) {
+      const mergedScene = dynamicFields.value.length ? buildSceneParams(dynamicFields.value, sceneValues) : {}
+      if (selectedPois.value.length) {
+        mergedScene.selectedPois = selectedPois.value.map((p) => ({
+          poiCode: p.poiCode,
+          poiName: p.poiName,
+          zone: p.zone,
+          x: p.x,
+          y: p.y
+        }))
+      }
+      if (Object.keys(mergedScene).length) {
+        payload.sceneParams = mergedScene
+      }
+    }
     const resp = await submitTask(payload)
     message.success('任务已提交')
     closeSubmitModalAndRefresh()
@@ -260,6 +458,9 @@ function closeSubmitModalAndRefresh() {
   submitVisible.value = false
   form.taskGoal = ''
   form.taskFamily = undefined
+  selectedPois.value = []
+  poiSearchKeyword.value = ''
+  activePoiCategory.value = 'ALL'
   Object.keys(sceneValues).forEach((k) => delete sceneValues[k])
   Object.assign(flight, { flightNumber: '', changeType: undefined, originalTime: null, newTime: null,
     originalGate: undefined, newGate: undefined, changeDescription: '' })
@@ -279,7 +480,7 @@ async function handleClarifySubmit() {
   clarifying.value = true
   try {
     const resp = await clarifyTask(clarifyTaskId.value,
-      Object.fromEntries(clarifyQuestions.value.map(q => [q, clarifyAnswers[q].trim()])))
+      Object.fromEntries(clarifyQuestions.value.map(q => [q, String(clarifyAnswers[q] ?? '').trim()])))
     if (resp.data.status === 'PLANNING' && resp.data.missingInfoQuestions?.length) {
       // 补充后目标理解仍发现缺失，展示最新的待补充问题，直至信息完整（对应5.4.1业务规则）
       message.warning('信息仍不完整，请继续补充')
@@ -310,6 +511,7 @@ async function handleClarifyCancel() {
 onMounted(() => {
   fetchList()
   fetchTaskDefinitions()
+  fetchMapPois()
 })
 </script>
 
@@ -320,5 +522,87 @@ onMounted(() => {
 }
 :deep(.row-pending-manual > td:first-child) {
   box-shadow: inset 4px 0 0 #fa8c16;
+}
+.selected-pois-bar {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.selected-pois-label {
+  font-size: 12px;
+  color: #595959;
+}
+.poi-picker-panel {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+}
+.poi-picker-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.poi-picker-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: #262626;
+}
+.poi-category-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.poi-cat-tab {
+  cursor: pointer;
+  user-select: none;
+  margin-right: 0;
+}
+.poi-groups-scroll {
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.poi-group-block {
+  margin-bottom: 8px;
+}
+.poi-group-block:last-child {
+  margin-bottom: 0;
+}
+.poi-group-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: #595959;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.poi-group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.poi-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.poi-item-tag {
+  cursor: pointer;
+  user-select: none;
+  margin-right: 0;
+  transition: all 0.15s;
+}
+.poi-item-tag:hover {
+  border-color: #1677ff;
+  color: #1677ff;
 }
 </style>

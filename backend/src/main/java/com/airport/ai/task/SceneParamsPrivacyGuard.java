@@ -245,6 +245,10 @@ public final class SceneParamsPrivacyGuard {
 
     public static boolean isIdentityKey(String key) {
         if (key == null) return false;
+        // 自然语言澄清问题（含句末/句中标点或长度较长）不是结构化字段名，避免将“3号门”等位置追问误判为“旅客+号”身份字段
+        if (key.length() > 40 || key.matches(".*[？?。，,;；（）()].*")) {
+            return false;
+        }
         String normalized = key.replaceAll("[_\\-\\s\\.]", "").toLowerCase(Locale.ROOT);
         if (EXACT_IDENTITY_KEYS.contains(normalized)) return true;
         if (normalized.contains("passengername")

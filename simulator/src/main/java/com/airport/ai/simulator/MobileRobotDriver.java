@@ -12,6 +12,10 @@ import java.util.Set;
 public class MobileRobotDriver implements CapabilityDriver {
     @org.springframework.beans.factory.annotation.Autowired
     private SimulatorProperties properties = new SimulatorProperties();
+    public MobileRobotDriver() {}
+    public MobileRobotDriver(SimulatorProperties properties) {
+        if (properties != null) this.properties = properties;
+    }
     @Override public String deviceType() { return "MOBILE_ROBOT"; }
     @Override public Set<String> capabilities() { return Set.of("CAP_NAVIGATION", "CAP_ESCORT", "CAP_NOTIFICATION", "CAP_INFO_DISPLAY"); }
 
@@ -25,6 +29,28 @@ public class MobileRobotDriver implements CapabilityDriver {
             default -> throw new IllegalArgumentException("移动服务机器人不支持能力 " + capabilityType);
         };
     }
+
+    // V36 2000x600 室内地图走廊折线与不可通行商铺区（与前端 terminalMap.js 完全一致）
+    private static final List<List<double[]>> CORRIDOR_POLYLINES = List.of(
+            List.of(new double[]{239, 115}, new double[]{482, 115}, new double[]{719, 115}, new double[]{1028, 115}, new double[]{1257, 115}, new double[]{1685, 115}),
+            List.of(new double[]{1028, 115}, new double[]{1028, 170}, new double[]{1038, 235}),
+            List.of(new double[]{1038, 235}, new double[]{1038, 288}, new double[]{1038, 341}),
+            List.of(new double[]{1038, 341}, new double[]{1038, 425}, new double[]{1036, 520}),
+            List.of(new double[]{311, 425}, new double[]{520, 425}, new double[]{858, 425}, new double[]{1038, 425}, new double[]{1164, 425}, new double[]{1420, 425}, new double[]{1660, 425}, new double[]{1877, 425}),
+            List.of(new double[]{239, 115}, new double[]{239, 56}),
+            List.of(new double[]{482, 115}, new double[]{482, 57}),
+            List.of(new double[]{719, 115}, new double[]{719, 56}),
+            List.of(new double[]{1028, 115}, new double[]{1022, 57}),
+            List.of(new double[]{1257, 115}, new double[]{1257, 56}),
+            List.of(new double[]{1685, 115}, new double[]{1685, 56}),
+            List.of(new double[]{311, 425}, new double[]{311, 520}),
+            List.of(new double[]{1877, 425}, new double[]{1877, 520})
+    );
+
+    private static final double[][] BLOCKED_RECTS = {
+            {40, 235, 880, 341},   // REG_SHOP_BLOCK_W
+            {1196, 235, 1960, 341} // REG_SHOP_BLOCK_E
+    };
 
     @Override
     public List<SimulatorProtocol.Location> routeLocations(String capabilityType, Map<String, Object> input,
@@ -41,26 +67,29 @@ public class MobileRobotDriver implements CapabilityDriver {
         double startY = current.y().doubleValue();
         boolean trackIsolationZone = "隔离区内".equals(current.zone()) || "隔离区外".equals(current.zone());
 
-        // 2000x600 室内地图：跨越隔离区边界（y=235..341）时，绕行中央安全检查通道（x=1038），避开两侧不可通行商铺区
-        List<double[]> anchors = new ArrayList<>();
-        anchors.add(new double[]{startX, startY});
-        if (startY <= 600 && targetY <= 600 && ((startY > 235 && targetY <= 235) || (startY <= 235 && targetY > 235))) {
-            if (startY > 235) {
-                anchors.add(new double[]{startX, 425.0});
-                anchors.add(new double[]{1038.0, 425.0});
-                anchors.add(new double[]{1038.0, 286.0});
-                anchors.add(new double[]{1038.0, 115.0});
-                anchors.add(new double[]{targetX, 115.0});
-            } else {
-                anchors.add(new double[]{startX, 115.0});
-                anchors.add(new double[]{1038.0, 115.0});
-                anchors.add(new double[]{1038.0, 286.0});
-                anchors.add(new double[]{1038.0, 425.0});
-                anchors.add(new double[]{targetX, 425.0});
-            }
+        List<double[]> anchors;
+        List<Double> pickupPoint = null;
+        Object rawPickup = input.get("pickupLocation");
+        if (rawPickup != null && !String.valueOf(rawPickup).isBlank()) {
+            pickupPoint = resolveTargetPoint(String.valueOf(rawPickup).trim());
+        } else if (input.get("pickupX") instanceof Number px && input.get("pickupY") instanceof Number py) {
+            pickupPoint = List.of(px.doubleValue(), py.doubleValue());
         }
-        anchors.add(new double[]{targetX, targetY});
-
+        if (pickupPoint != null && pickupPoint.size() == 2) {
+            double px = pickupPoint.get(0), py = pickupPoint.get(1);
+            boolean awayFromStart = Math.hypot(px - startX, py - startY) > 25.0;
+            boolean awayFromTarget = Math.hypot(px - targetX, py - targetY) > 25.0;
+            if (awayFromStart && awayFromTarget) {
+                List<double[]> leg1 = computeCorridorAnchors(new double[]{startX, startY}, new double[]{px, py});
+                List<double[]> leg2 = computeCorridorAnchors(new double[]{px, py}, new double[]{targetX, targetY});
+                anchors = new ArrayList<>(leg1);
+                if (!leg2.isEmpty()) anchors.addAll(leg2.subList(1, leg2.size()));
+            } else {
+                anchors = computeCorridorAnchors(new double[]{startX, startY}, new double[]{targetX, targetY});
+            }
+        } else {
+            anchors = computeCorridorAnchors(new double[]{startX, startY}, new double[]{targetX, targetY});
+        }
         List<double[]> densePoints = densifyPolyline(anchors, 24);
         List<SimulatorProtocol.Location> path = new ArrayList<>(densePoints.size());
         for (double[] wp : densePoints) {
@@ -71,6 +100,117 @@ public class MobileRobotDriver implements CapabilityDriver {
                     z));
         }
         return path;
+    }
+
+    private static List<double[]> computeCorridorAnchors(double[] start, double[] end) {
+        List<double[]> nodes = new ArrayList<>();
+        List<List<int[]>> adj = new ArrayList<>();
+        for (List<double[]> poly : CORRIDOR_POLYLINES) {
+            int prevIdx = -1;
+            for (double[] pt : poly) {
+                int idx = nodes.size();
+                nodes.add(pt);
+                adj.add(new ArrayList<>());
+                if (prevIdx >= 0) {
+                    int w = (int) Math.round(Math.hypot(pt[0] - nodes.get(prevIdx)[0], pt[1] - nodes.get(prevIdx)[1]) * 100);
+                    adj.get(prevIdx).add(new int[]{idx, w});
+                    adj.get(idx).add(new int[]{prevIdx, w});
+                }
+                prevIdx = idx;
+            }
+        }
+        for (int i = 0; i < nodes.size(); i++) {
+            for (int j = i + 1; j < nodes.size(); j++) {
+                double d = Math.hypot(nodes.get(i)[0] - nodes.get(j)[0], nodes.get(i)[1] - nodes.get(j)[1]);
+                if (d <= 120.0 && !segmentCrossesBlockedRects(nodes.get(i), nodes.get(j))) {
+                    int w = (int) Math.round(d * 100);
+                    adj.get(i).add(new int[]{j, w});
+                    adj.get(j).add(new int[]{i, w});
+                }
+            }
+        }
+
+        int nStart = nearestNode(nodes, start);
+        int nEnd = nearestNode(nodes, end);
+        List<Integer> chain = dijkstra(nodes.size(), adj, nStart, nEnd);
+
+        List<double[]> raw = new ArrayList<>();
+        raw.add(start);
+        for (int idx : chain) raw.add(nodes.get(idx));
+        raw.add(end);
+
+        List<double[]> deduped = new ArrayList<>();
+        for (double[] pt : raw) {
+            if (deduped.isEmpty()) {
+                deduped.add(pt);
+            } else {
+                double[] last = deduped.get(deduped.size() - 1);
+                if (Math.hypot(last[0] - pt[0], last[1] - pt[1]) > 4.0) {
+                    deduped.add(pt);
+                }
+            }
+        }
+        if (deduped.size() < 2) deduped.add(end);
+        return deduped;
+    }
+
+    private static boolean segmentCrossesBlockedRects(double[] a, double[] b) {
+        for (int s = 0; s <= 6; s++) {
+            double t = s / 6.0;
+            double x = a[0] + (b[0] - a[0]) * t;
+            double y = a[1] + (b[1] - a[1]) * t;
+            for (double[] r : BLOCKED_RECTS) {
+                if (x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]) return true;
+            }
+        }
+        return false;
+    }
+
+    private static int nearestNode(List<double[]> nodes, double[] pt) {
+        int best = 0;
+        double bestD = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < nodes.size(); i++) {
+            double d = Math.hypot(nodes.get(i)[0] - pt[0], nodes.get(i)[1] - pt[1]);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    private static List<Integer> dijkstra(int n, List<List<int[]>> adj, int start, int end) {
+        double[] dist = new double[n];
+        int[] prev = new int[n];
+        boolean[] vis = new boolean[n];
+        java.util.Arrays.fill(dist, Double.POSITIVE_INFINITY);
+        java.util.Arrays.fill(prev, -1);
+        dist[start] = 0;
+        for (int k = 0; k < n; k++) {
+            int cur = -1;
+            double curD = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < n; i++) {
+                if (!vis[i] && dist[i] < curD) { curD = dist[i]; cur = i; }
+            }
+            if (cur < 0 || cur == end) break;
+            vis[cur] = true;
+            for (int[] edge : adj.get(cur)) {
+                double nd = dist[cur] + edge[1] / 100.0;
+                if (!vis[edge[0]] && nd < dist[edge[0]]) {
+                    dist[edge[0]] = nd;
+                    prev[edge[0]] = cur;
+                }
+            }
+        }
+        if (!Double.isFinite(dist[end])) return List.of();
+        List<Integer> chain = new ArrayList<>();
+        for (int p = end; p >= 0; p = prev[p]) chain.add(0, p);
+        return chain;
+    }
+
+    private static double polylineLength(List<double[]> pts) {
+        double sum = 0;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            sum += Math.hypot(pts.get(i + 1)[0] - pts.get(i)[0], pts.get(i + 1)[1] - pts.get(i)[1]);
+        }
+        return sum;
     }
 
     private static List<double[]> densifyPolyline(List<double[]> anchors, int steps) {

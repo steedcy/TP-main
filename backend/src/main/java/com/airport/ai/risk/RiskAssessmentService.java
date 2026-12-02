@@ -22,10 +22,9 @@ import java.util.stream.Collectors;
  * 对应附录B 4.4节监督判定接口 + V1.4正文5.4.5节。
  * 采用"确定性风险规则优先、风险信号辅助"策略（对应5.4.5业务规则4）。
  *
- * 三类确定性高风险规则命中条件（TBD-03拍板结论）：
+ * 确定性高风险规则命中条件：
  * 1. RULE_ESCORT_SPECIAL_PASSENGER：任务族=SPECIAL_PASSENGER_SERVICE 且含绑定移动服务机器人的会合（CAP_NAVIGATION）或陪同（CAP_ESCORT）步骤
- * 2. RULE_CROSS_ZONE：移动服务机器人步骤序列跨越预定义区域边界1次及以上
- * 3. RULE_RESOURCE_CRITICAL：申请资源时可用备用候选设备数量低于配置阈值（默认1）
+ * 2. RULE_RESOURCE_CRITICAL：申请资源时可用备用候选设备数量低于配置阈值（默认1）
  *
  * 风险信号（两个及以上组合才触发降级，TBD-04拍板结论）：
  * - 模型置信度 < 0.8（低置信度）
@@ -37,7 +36,6 @@ public class RiskAssessmentService {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String RULE_ESCORT_SPECIAL_PASSENGER = "RULE_ESCORT_SPECIAL_PASSENGER";
-    private static final String RULE_CROSS_ZONE = "RULE_CROSS_ZONE";
     private static final String RULE_RESOURCE_CRITICAL = "RULE_RESOURCE_CRITICAL";
 
     private final RiskRuleMapper riskRuleMapper;
@@ -107,9 +105,6 @@ public class RiskAssessmentService {
                         "移动机器人会合或陪同对象为特殊旅客，命中确定性高风险规则；命中步骤：" + String.join("、", robotServiceSteps),
                         confidence, ruleSetVersion);
             }
-        }
-        if (enabledCodes.contains(RULE_CROSS_ZONE) && hitsCrossZone(planVersion, taskFamily)) {
-            return highRisk(RULE_CROSS_ZONE, "移动服务机器人跨区域（隔离区外↔隔离区内）连续服务，命中确定性高风险规则", confidence, ruleSetVersion);
         }
         // The selected device consumes one candidate. When threshold == 0, only require available candidates > 0
         // (no extra spare device required); when threshold > 0, require at least that many spare devices.

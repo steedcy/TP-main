@@ -116,6 +116,9 @@ public class SimulatorRuntime {
         this.agentCode = pathAgentCode;
         this.reportUrl = request.reportUrl();
         online.set(true);
+        if (heartbeatEnabled.get()) {
+            java.util.concurrent.CompletableFuture.runAsync(this::reportStatus);
+        }
     }
 
     public void accept(SimulatorProtocol.Command command) {
@@ -191,7 +194,15 @@ public class SimulatorRuntime {
             }
             Map<String, Object> params = command.inputParams() == null ? Map.of() : command.inputParams();
             Map<String, Object> output = executeCapability(command.capabilityType(), params);
-            progressAlong(stepKey(command), driver.routeLocations(command.capabilityType(), params, location(), output));
+            Map<String, Object> routeParams = new java.util.LinkedHashMap<>(params);
+            if (command.pickupLocation() != null && !command.pickupLocation().isBlank()) {
+                routeParams.putIfAbsent("pickupLocation", command.pickupLocation());
+            }
+            if (command.pickupX() != null && command.pickupY() != null) {
+                routeParams.putIfAbsent("pickupX", command.pickupX());
+                routeParams.putIfAbsent("pickupY", command.pickupY());
+            }
+            progressAlong(stepKey(command), driver.routeLocations(command.capabilityType(), routeParams, location(), output));
             if (isCancelled(command)) return;
             if ("MOBILE_ROBOT".equals(driver.deviceType()) && "CAP_NAVIGATION".equals(command.capabilityType())) {
                 output = new java.util.LinkedHashMap<>(output);
@@ -377,8 +388,25 @@ public class SimulatorRuntime {
 
     private void progressAlong(String commandId, java.util.List<SimulatorProtocol.Location> route) {
         if (route == null || route.isEmpty()) return;
-        long totalDuration = Math.max(properties.getExecutionDelayMilliseconds(), properties.getMinRouteDurationMs());
-        long delayPerPoint = Math.max(20L, totalDuration / route.size());
+        final long totalDuration;
+        final long delayPerPoint;
+        if (properties.getExecutionDelayMilliseconds() <= 10 || properties.getMinRouteDurationMs() <= 1000) {
+            totalDuration = Math.max(properties.getExecutionDelayMilliseconds(), Math.min(properties.getMinRouteDurationMs(), 500));
+            delayPerPoint = Math.max(5L, totalDuration / route.size());
+        } else {
+            double routeDist = 0.0;
+            SimulatorProtocol.Location prev = currentLocation.get();
+            for (SimulatorProtocol.Location wp : route) {
+                if (prev != null && prev.x() != null && prev.y() != null && wp.x() != null && wp.y() != null) {
+                    routeDist += Math.hypot(wp.x().doubleValue() - prev.x().doubleValue(), wp.y().doubleValue() - prev.y().doubleValue());
+                }
+                prev = wp;
+            }
+            long distBasedMs = Math.round(routeDist * 14.0);
+            long baseFloor = Math.max(properties.getExecutionDelayMilliseconds(), properties.getMinRouteDurationMs());
+            totalDuration = Math.min(24000L, Math.max(baseFloor, distBasedMs));
+            delayPerPoint = Math.max(120L, totalDuration / route.size());
+        }
         for (SimulatorProtocol.Location waypoint : route) {
             if (cancelled.contains(commandId) || cancelledWholeTask(commandId)) return;
             try { Thread.sleep(delayPerPoint); }

@@ -53,12 +53,29 @@ public final class TerminalLocationNormalizer {
         KEYWORD_ALIASES.put("超规行李装载口", "BAGGAGE_CLAIM_E");
         KEYWORD_ALIASES.put("国内航班超规行李装载区", "BAGGAGE_CLAIM_E");
         KEYWORD_ALIASES.put("中转行李拦截区", "TRANSFER_COUNTER");
+        KEYWORD_ALIASES.put("西侧值机柜台", "CHECKIN_WEST");
+        KEYWORD_ALIASES.put("东侧值机柜台", "CHECKIN_EAST");
         KEYWORD_ALIASES.put("值机主任柜台", "CHECKIN_EAST");
         KEYWORD_ALIASES.put("无障碍值机柜台", "CHECKIN_WEST");
         KEYWORD_ALIASES.put("团队值机区", "CHECKIN_WEST");
         KEYWORD_ALIASES.put("高尔夫团队值机区", "CHECKIN_WEST");
         KEYWORD_ALIASES.put("值机柜台", "CHECKIN_WEST");
         KEYWORD_ALIASES.put("值机区", "CHECKIN_WEST");
+
+        // 商铺与餐饮品牌点位
+        KEYWORD_ALIASES.put("星巴克咖啡", "SHOP_FOOD_MW1");
+        KEYWORD_ALIASES.put("星巴克", "SHOP_FOOD_MW1");
+        KEYWORD_ALIASES.put("肯德基餐厅", "SHOP_FOOD_ME1");
+        KEYWORD_ALIASES.put("肯德基", "SHOP_FOOD_ME1");
+        KEYWORD_ALIASES.put("味千拉面", "SHOP_FOOD_S1");
+        KEYWORD_ALIASES.put("中免日上免税店", "SHOP_MW1");
+        KEYWORD_ALIASES.put("日上免税店", "SHOP_MW1");
+        KEYWORD_ALIASES.put("中信书店", "SHOP_MW2");
+        KEYWORD_ALIASES.put("全家便利店", "SHOP_ME1");
+        KEYWORD_ALIASES.put("航旅特产馆", "SHOP_ME2");
+        KEYWORD_ALIASES.put("罗森便利店", "SHOP_S2");
+        KEYWORD_ALIASES.put("西侧候机厅", "FAC_LOUNGE_MW");
+        KEYWORD_ALIASES.put("东侧候机厅", "FAC_LOUNGE_ME");
 
         // 特殊旅客服务（2.1 ~ 2.15）
         KEYWORD_ALIASES.put("特殊旅客服务台", "SPECIAL_SERVICE_DESK");

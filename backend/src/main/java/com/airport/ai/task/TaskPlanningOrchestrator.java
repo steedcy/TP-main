@@ -33,6 +33,7 @@ import java.util.UUID;
 @Service
 public class TaskPlanningOrchestrator {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TaskPlanningOrchestrator.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_STEPS = 5;
 
@@ -101,6 +102,7 @@ public class TaskPlanningOrchestrator {
         try {
             doAdvance(task);
         } catch (RuntimeException e) {
+            LOG.error("Planning advance failed for task {}", taskId, e);
             // 兜底：任何未预期异常（JSON解析失败、空指针等）都不得向上传播——本方法由TaskService.submit/
             // clarify在同一事务内调用，未捕获的非BusinessException会导致刚创建的任务记录一并回滚，
             // 与"生成任务实例是强制后置条件"矛盾。统一归口待人工处理，不下发任何设备指令。

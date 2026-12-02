@@ -617,8 +617,8 @@ defineExpose({ fitAll, focusActiveArea, exportGeoJson })
   animation: lfDash 1.2s linear infinite;
 }
 .leaflet-marker-icon.leaflet-dev-wrapper,
-.leaflet-marker-icon.leaflet-passenger-wrapper {
-  transition: transform 0.35s linear;
+.leaflet-marker-icon.leaflet-pax-wrapper {
+  transition: transform 0.45s linear;
 }
 .leaflet-map-bubble {
   width: 248px;

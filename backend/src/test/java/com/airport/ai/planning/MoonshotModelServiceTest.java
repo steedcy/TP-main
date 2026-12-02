@@ -130,7 +130,8 @@ class MoonshotModelServiceTest {
         ObjectNode json = (ObjectNode) mapper.readTree("""
                 {"resultCode":"0","errorMessage":null,"origin":"SERVICE_DESK","destination":"GATE_04",
                  "constraints":[],"completionCondition":"已在智慧屏发布提示并完成引导","infoComplete":true,
-                 "missingInfoQuestions":[],"unrelatedToAnyFamily":false,"inferredTaskFamily":"GENERAL_SERVICE"}
+                 "missingInfoQuestions":[],"unrelatedToAnyFamily":false,"inferredTaskFamily":"GENERAL_SERVICE",
+                 "extractedSceneParams":{"targetLocation":"GATE_04"}}
                 """);
         when(client.complete(anyString(), any(), any())).thenAnswer(invocation -> {
             String prompt = invocation.getArgument(0);
@@ -143,6 +144,7 @@ class MoonshotModelServiceTest {
         assertFalse(understood.isUnrelatedToAnyFamily());
         assertTrue(understood.isInfoComplete());
         assertEquals("GENERAL_SERVICE", understood.getInferredTaskFamily());
+        assertEquals("GATE_04", understood.getExtractedSceneParams().get("targetLocation"));
 
         PlanningRequest planReq = new PlanningRequest();
         planReq.setTaskFamily("GENERAL_SERVICE");
@@ -175,5 +177,31 @@ class MoonshotModelServiceTest {
             throw new MoonshotChatClient.CallFailure("1002", "fixture response");
         });
         assertFalse(service.generatePlan(planReq).isSuccess());
+    }
+
+    @Test
+    void preservesExplicitTaskFamilyEvenWhenModelSuggestsAnotherFamily() throws Exception {
+        TaskDefinition general = new TaskDefinition();
+        general.setDefinitionCode("GENERAL_SERVICE");
+        general.setTaskName("通用协同服务");
+        general.setGoalTemplate("开放式机场服务目标");
+        general.setSceneParams("[]");
+        general.setAvailableCapabilityTypes("[\"CAP_INFO_DISPLAY\",\"CAP_NAVIGATION\",\"CAP_ESCORT\"]");
+        when(definitions.findByDefinitionStatus("ENABLED")).thenReturn(List.of(flightDefinition(), general));
+
+        ObjectNode json = (ObjectNode) mapper.readTree("""
+                {"resultCode":"0","errorMessage":null,"origin":"DEPARTURE_HALL","destination":"GATE_05",
+                 "constraints":[],"completionCondition":"已护送旅客至5号登机口","infoComplete":true,
+                 "missingInfoQuestions":[],"unrelatedToAnyFamily":false,"inferredTaskFamily":"SPECIAL_PASSENGER_SERVICE"}
+                """);
+        when(client.complete(anyString(), any(), any())).thenReturn(json);
+
+        GoalUnderstandingRequest request = new GoalUnderstandingRequest();
+        request.setTaskGoal("精神障碍旅客由家属送至出发大厅，请安排移动服务机器人护送至5号登机口");
+        request.setTaskFamily("GENERAL_SERVICE");
+
+        GoalUnderstandingResponse understood = service.understand(request);
+        assertTrue(understood.isSuccess());
+        assertEquals("GENERAL_SERVICE", understood.getInferredTaskFamily());
     }
 }

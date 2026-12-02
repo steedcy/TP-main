@@ -33,7 +33,7 @@ class DeviceServiceF003Test {
     private final DeviceEventService eventService = mock(DeviceEventService.class);
     private final DeviceAdapterClient adapterClient = mock(DeviceAdapterClient.class);
     private final DeviceService service = new DeviceService(deviceMapper, agentMapper, mock(OperationLogService.class),
-            eventService, adapterClient, mock(ApplicationEventPublisher.class), 20,
+            eventService, adapterClient, mock(ApplicationEventPublisher.class), 30,
             capabilityMapper, taskExceptionService, "F2_TEST,T2_B", templateMapper);
 
     private User operator() {
@@ -263,5 +263,16 @@ class DeviceServiceF003Test {
         assertEquals(0, service.reloadSimulatorProfile("D5", operator()));
         d.setIsSimulator(false);
         assertThrows(BusinessException.class, () -> service.reloadSimulatorProfile("D5", operator()));
+    }
+
+    @Test
+    void createAllowsUpToThirtyDevicesAndRejectsThirtyFirst() {
+        when(deviceMapper.countByDeviceStatusNot("DELETED")).thenReturn(29L);
+        assertDoesNotThrow(() -> service.create(request(true), operator()));
+
+        when(deviceMapper.countByDeviceStatusNot("DELETED")).thenReturn(30L);
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(request(false), operator()));
+        assertEquals(ErrorCode.ACCESS_OBJECT_LIMIT_EXCEEDED, ex.getErrorCode());
+        assertEquals("接入对象数量已达上限(30)", ex.getMessage());
     }
 }

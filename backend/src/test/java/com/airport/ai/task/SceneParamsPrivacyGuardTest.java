@@ -166,4 +166,14 @@ class SceneParamsPrivacyGuardTest {
         assertFalse(cleanText.contains("13912345678"));
         assertTrue(cleanText.contains("[PROTECTED_IDENTITY]"));
     }
+
+    @Test
+    void doesNotTreatLocationClarificationQuestionContainingPassengerAndNumberAsIdentityKey() {
+        String question = "请确认旅客当前所在的“3号门”是3号门入口（ENTRANCE_03）还是3号登机口（GATE_03）？";
+        assertFalse(SceneParamsPrivacyGuard.isIdentityKey(question));
+        assertDoesNotThrow(() -> SceneParamsPrivacyGuard.reject(Map.of(question, "3号门入口")));
+        Map<String, Object> sanitized = SceneParamsPrivacyGuard.sanitize(Map.of(
+                "clarificationAnswers", List.of(Map.of("answers", Map.of(question, "3号门入口")))));
+        assertTrue(sanitized.toString().contains("3号门入口"));
+    }
 }

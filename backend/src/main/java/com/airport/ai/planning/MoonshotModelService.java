@@ -30,15 +30,24 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             clarificationAnswers 按时间列出已提出的问题及操作员回答。重新判断时必须逐轮读取全部回答，
             已有明确回答的问题不得原样重复提出；只有回答仍含糊或与其他事实冲突时，才可提出具体追问。
             不得仅因存在回答就判定信息完整，仍须核对任务必需条件。
-            任务族归类规则：优先匹配三类核心预置场景（OVERSIZE_BAGGAGE_HANDLING、SPECIAL_PASSENGER_SERVICE、FLIGHT_CHANGE_RESPONSE）或其他更具体的已启用任务定义；
-            若目标无法归类到上述特定场景，但属于机场服务且可通过 enabledTaskDefinitions 中 GENERAL_SERVICE（通用协同服务）声明的设备能力支持（如信息展示、航显更新、导航引导、陪同、通知、行李测量或超规告警等），则将 inferredTaskFamily 设为 "GENERAL_SERVICE" 且 unrelatedToAnyFamily=false；
+            任务族归类规则：
+            1) 若 request.taskFamily 已指定（非空），必须直接按照 request.taskFamily 对应的任务定义规则进行解析，并将 inferredTaskFamily 原样设为 request.taskFamily，严禁改判或替换为其他任务族；
+            2) 若 request.taskFamily 未指定（为 null 或空），则由模型自动判断：优先匹配三类核心预置场景（OVERSIZE_BAGGAGE_HANDLING、SPECIAL_PASSENGER_SERVICE、FLIGHT_CHANGE_RESPONSE）或其他更具体的已启用任务定义；
+            3) 当未指定 taskFamily 且目标无法归类到上述特定场景，但属于机场服务且可通过 enabledTaskDefinitions 中 GENERAL_SERVICE（通用协同服务）声明的设备能力支持（如信息展示、航显更新、导航引导、陪同、通知、行李测量或超规告警等）时，将 inferredTaskFamily 设为 "GENERAL_SERVICE" 且 unrelatedToAnyFamily=false；
             归类为 GENERAL_SERVICE 时，仅在缺少执行所必需的关键事实（如明确需要引导/移动却无法确定目的地）时才设 infoComplete=false 并提问，其余情况不做额外字段限制。
-            仅当目标与所有已启用任务定义及任何可用设备能力完全无关、无法由设备能力支持时，才返回 unrelatedToAnyFamily=true、infoComplete=false。
+            仅当目标与指定任务族（或未指定时与所有已启用任务定义及任何可用设备能力）完全无关、无法由设备能力支持时，才返回 unrelatedToAnyFamily=true、infoComplete=false。
             正常解析的 resultCode="0"，即使需要补充信息也是正常解析；无法解析时 resultCode="1002"。
             必须仅返回一个 JSON 对象，包含以下全部字段：
             resultCode:string, errorMessage:string或null, origin:string或null, destination:string或null,
             constraints:string数组, completionCondition:string或null, infoComplete:boolean,
-            missingInfoQuestions:string数组, unrelatedToAnyFamily:boolean, inferredTaskFamily:string或null。
+            missingInfoQuestions:string数组, unrelatedToAnyFamily:boolean, inferredTaskFamily:string或null,
+            extractedSceneParams:object或null。
+            若 request.taskGoal 或 request.clarificationAnswers 中已明确给出场景参数信息，请尽量抽取并规范化到 extractedSceneParams 中（未提及的字段不要编造，严禁包含旅客真实身份信息）：
+            - FLIGHT_CHANGE_RESPONSE：flightNumber（2~10位航班号）、changeType（DELAY/EARLY/GATE_CHANGE/CANCEL）、originalTime（YYYY-MM-DDTHH:mm:ss）、newTime（YYYY-MM-DDTHH:mm:ss）、originalGate、newGate、changeDescription（1~200字变更原因或内容）；
+            - OVERSIZE_BAGGAGE_HANDLING：baggageLocation（行李所在位置，优先标准 poiCode）；
+            - SPECIAL_PASSENGER_SERVICE：assistanceType（如轮椅、视障陪同、听障陪同）、origin、destination；
+            - 其他任务族：按其 sceneParams 声明的字段名抽取。
+            若已能从自然语言或补充回答中抽取完整必需参数，infoComplete 应设为 true 且 missingInfoQuestions=[]。
             infoComplete=true 时，完成条件必须明确，missingInfoQuestions=[]，inferredTaskFamily 必须有效。
             infoComplete=false 且目标有关时，missingInfoQuestions 必须列出缺失信息。
             不涉及起点或目的地的任务可返回 null，不得将不存在的字段编造成场景事实。
@@ -204,15 +213,26 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             boolean complete = json.path("infoComplete").booleanValue();
             boolean unrelated = json.path("unrelatedToAnyFamily").booleanValue();
             Set<String> enabledCodes = enabled.stream().map(TaskDefinition::getDefinitionCode).collect(Collectors.toSet());
+            String requestedFamily = request.getTaskFamily() == null ? "" : request.getTaskFamily().trim();
             String inferred = json.path("inferredTaskFamily").asText("");
+            // 若提交时已指定具体任务族，则强制沿用指定任务族执行后续工作，不因模型倾向改判而失败或变更任务族
+            if (!requestedFamily.isBlank() && !unrelated) {
+                inferred = requestedFamily;
+            }
             if (!inferred.isBlank() && !enabledCodes.contains(inferred)) throw invalid("返回了未启用的任务族");
             if (complete && (unrelated || !enabledCodes.contains(inferred)
                     || !json.path("missingInfoQuestions").isEmpty()
                     || json.path("completionCondition").asText("").isBlank())) throw invalid("目标完整性字段不一致");
             if (!unrelated && !complete && json.path("missingInfoQuestions").isEmpty()) throw invalid("未给出待补充问题");
-            if (request.getTaskFamily() != null && !request.getTaskFamily().isBlank() && !unrelated
-                    && !request.getTaskFamily().equals(inferred)) throw invalid("返回的任务族与指定任务族不一致");
-            return mapper.treeToValue(json, GoalUnderstandingResponse.class);
+            if (json.has("extractedSceneParams") && !json.get("extractedSceneParams").isNull()
+                    && !json.get("extractedSceneParams").isObject()) {
+                throw invalid("extractedSceneParams 字段类型不合法");
+            }
+            GoalUnderstandingResponse result = mapper.treeToValue(json, GoalUnderstandingResponse.class);
+            if (!requestedFamily.isBlank()) {
+                result.setInferredTaskFamily(requestedFamily);
+            }
+            return result;
         } catch (MoonshotChatClient.CallFailure ex) {
             return goalFailure(ex.code(), ex.getMessage());
         } catch (JsonProcessingException | IllegalArgumentException ex) {

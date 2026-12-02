@@ -19,6 +19,9 @@ public class DeviceCommandRequest {
     private Map<String, Object> inputParams;
     private OffsetDateTime issuedAt;
     private OffsetDateTime deadline;
+    private String pickupLocation;
+    private Double pickupX;
+    private Double pickupY;
 
     public String getCommandId() { return commandId; }
     public void setCommandId(String commandId) { this.commandId = commandId; }
@@ -38,4 +41,10 @@ public class DeviceCommandRequest {
     public void setIssuedAt(OffsetDateTime issuedAt) { this.issuedAt = issuedAt; }
     public OffsetDateTime getDeadline() { return deadline; }
     public void setDeadline(OffsetDateTime deadline) { this.deadline = deadline; }
+    public String getPickupLocation() { return pickupLocation; }
+    public void setPickupLocation(String pickupLocation) { this.pickupLocation = pickupLocation; }
+    public Double getPickupX() { return pickupX; }
+    public void setPickupX(Double pickupX) { this.pickupX = pickupX; }
+    public Double getPickupY() { return pickupY; }
+    public void setPickupY(Double pickupY) { this.pickupY = pickupY; }
 }

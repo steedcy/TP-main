@@ -79,13 +79,13 @@
             :editable="isOperator"
             :pois="pois"
             :regions="regions"
-            :devices="devices"
+            :devices="effectiveDevices"
             :passenger-point="effectivePassengerPoint"
             :route-points="routeInfo.points"
             :stop-points="routeStopPoints"
             :collab-edges="collabEdges"
             :active-device-step-map="activeDeviceStepMap"
-            :step-bubbles="deviceBubbles"
+            :step-bubbles="mapStepBubbles"
             :show-pois="showPois"
             :show-regions="showRegions"
             :show-route="showRoute"
@@ -493,6 +493,10 @@ const regionForm = reactive({
 const playbackPlaying = ref(false)
 const playbackSpeed = ref(1)
 const playbackStep = ref(5)
+const playbackPhase = ref('DONE') // 'STAGE' | 'BUBBLE' | 'APPROACH' | 'MOVE' | 'DWELL' | 'RETURN' | 'DONE'
+const playbackPhaseElapsedMs = ref(0)
+const liveBubbleFirstSeen = reactive({})
+const liveNow = ref(Date.now())
 let liveTimer = null
 let playbackTimer = null
 
@@ -528,81 +532,331 @@ const sceneParamsObj = computed(() => {
   return raw
 })
 
-const effectivePassengerPoint = computed(() => {
-  const basePoint = (() => {
-    if (manualPassengerPoint.value) return manualPassengerPoint.value
-    const sp = sceneParamsObj.value
-    if (Number.isFinite(Number(sp.passengerX)) && Number.isFinite(Number(sp.passengerY))) {
-      return {
-        x: Number(sp.passengerX),
-        y: Number(sp.passengerY),
-        label: sp.origin || `坐标 (${sp.passengerX}, ${sp.passengerY})`
-      }
+const passengerBasePoint = computed(() => {
+  if (manualPassengerPoint.value) return manualPassengerPoint.value
+  const sp = sceneParamsObj.value
+  if (Number.isFinite(Number(sp.passengerX)) && Number.isFinite(Number(sp.passengerY))) {
+    return {
+      x: Number(sp.passengerX),
+      y: Number(sp.passengerY),
+      label: sp.origin || `坐标 (${sp.passengerX}, ${sp.passengerY})`
     }
-    const parsed = currentTask.value?.goalParsingResult || {}
-    const cand = sp.origin || sp.baggageLocation || parsed.origin
-    return resolveLocation(cand, pois.value, devices.value) || { x: 1036, y: 480, label: '旅客初始位置 (1036, 480)' }
-  })()
+  }
+  const parsed = currentTask.value?.goalParsingResult || {}
+  const cand = sp.origin || sp.baggageLocation || parsed.origin
+  return resolveLocation(cand, pois.value, devices.value) || { x: 1036, y: 480, label: '旅客初始位置 (1036, 480)' }
+})
+
+const passengerPickedUp = ref(false)
+watch(() => currentTask.value?.id, () => {
+  passengerPickedUp.value = false
+})
+
+const effectivePassengerPoint = computed(() => {
+  const basePoint = passengerBasePoint.value
 
   if (mode.value === 'live' && currentTask.value) {
-    // 若移动机器人正在执行陪同(CAP_ESCORT)或空间引导(CAP_NAVIGATION)，旅客位置实时跟随该机器人同步移动
-    const escortStep = mergedSteps.value.find(s =>
-      s.stepStatus === 'EXECUTING'
-      && (s.capabilityType === 'CAP_ESCORT'
-        || (s.capabilityType === 'CAP_NAVIGATION' && (
-          currentTask.value?.taskFamily === 'OVERSIZE_BAGGAGE_HANDLING'
-          || currentTask.value?.taskFamily === 'FLIGHT_CHANGE_RESPONSE'
-          || currentTask.value?.taskFamily === 'GENERAL_SERVICE'
-        )))
-    )
-    if (escortStep?.agentCode) {
-      const robot = devices.value.find(d => d.agentId === escortStep.agentCode || d.deviceCode === escortStep.agentCode)
+    const hasEscortStep = mergedSteps.value.some(s => s.capabilityType === 'CAP_ESCORT')
+    const isEscortOrNav = (s) => {
+      if (s.capabilityType === 'CAP_ESCORT') return true
+      return s.capabilityType === 'CAP_NAVIGATION' && !hasEscortStep && (
+        currentTask.value?.taskFamily === 'OVERSIZE_BAGGAGE_HANDLING'
+        || currentTask.value?.taskFamily === 'FLIGHT_CHANGE_RESPONSE'
+        || currentTask.value?.taskFamily === 'GENERAL_SERVICE'
+      )
+    }
+    const escortSteps = mergedSteps.value.filter(isEscortOrNav)
+    const activeEscort = escortSteps.find(s => s.stepStatus === 'EXECUTING')
+    const completedEscorts = escortSteps.filter(s => s.stepStatus === 'COMPLETED')
+
+    const robotAgentCode = activeEscort?.deviceAgentCode || activeEscort?.agentCode
+    if (robotAgentCode) {
+      const robot = devices.value.find(d => d.agentId === robotAgentCode || d.deviceCode === robotAgentCode)
       if (robot?.location && Number.isFinite(Number(robot.location.x)) && Number.isFinite(Number(robot.location.y))) {
+        const rx = Number(robot.location.x)
+        const ry = Number(robot.location.y)
+        const arrivedAtOrigin = Math.hypot(rx - basePoint.x, ry - basePoint.y) <= 35
+        if (completedEscorts.length > 0 || arrivedAtOrigin) {
+          passengerPickedUp.value = true
+        }
+        if (!passengerPickedUp.value) {
+          return { ...basePoint, label: '等待机器人前来会合' }
+        }
+        // 实时模式下将机器人投影到当前蓝色规划折线上，旅客落后约 26px 紧贴折线同步行进
+        const legIdx = Math.min(Math.max(0, routeLegs.value.length - 1), completedEscorts.length)
+        const legPts = routeLegs.value[legIdx] || routeInfo.value?.points || []
+        if (legPts.length >= 2) {
+          const sRob = projectDistOnPolyline(legPts, rx, ry)
+          const pt = samplePolylineByDist(legPts, Math.max(0, sRob - 26))
+          return {
+            x: pt.x,
+            y: pt.y,
+            label: `${robot.deviceName || '机器人'}陪同移动中`
+          }
+        }
         return {
-          x: Number(robot.location.x) + 22,
-          y: Number(robot.location.y) + 8,
+          x: rx - 20,
+          y: ry + 10,
           label: `${robot.deviceName || '机器人'}陪同移动中`
         }
       }
     }
-    const escortDone = mergedSteps.value.some(s =>
-      s.stepStatus === 'COMPLETED'
-      && (s.capabilityType === 'CAP_ESCORT'
-        || (s.capabilityType === 'CAP_NAVIGATION' && (
-          currentTask.value?.taskFamily === 'OVERSIZE_BAGGAGE_HANDLING'
-          || currentTask.value?.taskFamily === 'FLIGHT_CHANGE_RESPONSE'
-          || currentTask.value?.taskFamily === 'GENERAL_SERVICE'
-        )))
-    )
-    if (escortDone && effectiveDestPoint.value) {
+
+    if (escortSteps.length > 0 && completedEscorts.length === escortSteps.length && effectiveDestPoint.value) {
       return {
         x: effectiveDestPoint.value.x,
         y: effectiveDestPoint.value.y,
         label: `已到达 ${effectiveDestPoint.value.label || '目标点位'}`
       }
     }
-  } else if (mode.value === 'playback' && currentTask.value && playbackStep.value >= 5) {
-    const activeIdx = Math.min(mergedSteps.value.length - 1, playbackStep.value - 5)
-    const activeSteps = mergedSteps.value.slice(0, activeIdx + 1)
-    const hasEscortOrNav = activeSteps.some(s =>
-      s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION'
-    )
-    if (hasEscortOrNav && effectiveDestPoint.value) {
-      const isLast = playbackStep.value >= totalPlaybackFrames.value
-      const ratio = isLast ? 1 : 0.55
-      const dest = effectiveDestPoint.value
-      return {
-        x: Math.round(basePoint.x + (dest.x - basePoint.x) * ratio),
-        y: Math.round(basePoint.y + (dest.y - basePoint.y) * ratio),
-        label: isLast ? `已到达 ${dest.label || '目标点位'}` : '陪同前往目的地中'
+    if (completedEscorts.length > 0) {
+      const lastDone = completedEscorts[completedEscorts.length - 1]
+      const viaLoc = resolveLocation(lastDone.inputParams?.targetLocation, pois.value, devices.value) || effectiveViaPoint.value
+      if (viaLoc) {
+        return {
+          x: viaLoc.x,
+          y: viaLoc.y,
+          label: `已到达 ${viaLoc.label || '途经点位'}`
+        }
       }
+    }
+  } else if (mode.value === 'playback' && currentTask.value && playbackStep.value >= 5) {
+    const escortIndices = mergedSteps.value
+      .map((s, idx) => (s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION' ? idx : -1))
+      .filter(idx => idx >= 0)
+    if (escortIndices.length === 0) return basePoint
+
+    const returnFrame = 5 + mergedSteps.value.length
+    if (playbackStep.value >= returnFrame || playbackPhase.value === 'RETURN' || playbackPhase.value === 'DONE') {
+      const dest = effectiveDestPoint.value
+      return dest ? { x: dest.x, y: dest.y, label: `已到达 ${dest.label || '目标点位'}` } : basePoint
+    }
+
+    const activeIdx = Math.min(mergedSteps.value.length - 1, playbackStep.value - 5)
+    const escortPos = escortIndices.indexOf(activeIdx)
+    const legs = routeLegs.value
+
+    if (escortPos >= 0 && legs.length > 0) {
+      const legPts = legs[Math.min(escortPos, legs.length - 1)] || routeInfo.value?.points || []
+      if (legPts.length >= 2) {
+        if (playbackPhase.value === 'BUBBLE' || playbackPhase.value === 'APPROACH') {
+          const startPt = legPts[0]
+          return {
+            x: Math.round(startPt.x),
+            y: Math.round(startPt.y),
+            label: escortPos === 0 ? '等待机器人前来会合' : `在 ${startPt.label || '途经点位'} 等待继续陪同`
+          }
+        }
+        if (playbackPhase.value === 'DWELL') {
+          const endPt = legPts[legPts.length - 1]
+          return {
+            x: Math.round(endPt.x),
+            y: Math.round(endPt.y),
+            label: `已到达 ${endPt.label || '目标点位'}`
+          }
+        }
+        if (playbackPhase.value === 'MOVE') {
+          const legLen = polylineLength(legPts)
+          const duration = Math.max(3000, legLen * 5.5)
+          const t = Math.max(0, Math.min(1, playbackPhaseElapsedMs.value / duration))
+          const pt = samplePolylineByDist(legPts, t * legLen)
+          return { x: pt.x, y: pt.y, label: '沿规划路线陪同移动中' }
+        }
+      }
+    }
+
+    const completedEscorts = mergedSteps.value.slice(0, activeIdx).filter(
+      s => s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION'
+    ).length
+    if (completedEscorts > 0 && legs.length > 0) {
+      const legPts = legs[Math.min(completedEscorts - 1, legs.length - 1)]
+      const endPt = legPts[legPts.length - 1]
+      return { x: Math.round(endPt.x), y: Math.round(endPt.y), label: `已到达 ${endPt.label || '途经点位'}` }
     }
   }
   return basePoint
 })
 
+function polylineLength(points) {
+  if (!points || points.length < 2) return 0
+  let total = 0
+  for (let i = 1; i < points.length; i++) {
+    total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+  }
+  return total
+}
+
+function samplePolylineByDist(points, dist) {
+  if (!points || points.length === 0) return { x: 0, y: 0 }
+  if (dist <= 0 || points.length === 1) return { x: Math.round(points[0].x), y: Math.round(points[0].y) }
+  let remain = dist
+  for (let i = 1; i < points.length; i++) {
+    const seg = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+    if (remain <= seg || i === points.length - 1) {
+      const t = seg > 0 ? Math.min(1, remain / seg) : 0
+      return {
+        x: Math.round(points[i - 1].x + (points[i].x - points[i - 1].x) * t),
+        y: Math.round(points[i - 1].y + (points[i].y - points[i - 1].y) * t)
+      }
+    }
+    remain -= seg
+  }
+  const last = points[points.length - 1]
+  return { x: Math.round(last.x), y: Math.round(last.y) }
+}
+
+function projectDistOnPolyline(points, px, py) {
+  if (!points || points.length < 2) return 0
+  let bestDistSq = Infinity
+  let bestArc = 0
+  let acc = 0
+  for (let i = 1; i < points.length; i++) {
+    const ax = points[i - 1].x, ay = points[i - 1].y
+    const bx = points[i].x, by = points[i].y
+    const dx = bx - ax, dy = by - ay
+    const lenSq = dx * dx + dy * dy
+    const segLen = Math.sqrt(lenSq)
+    let t = lenSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0
+    t = Math.max(0, Math.min(1, t))
+    const cx = ax + dx * t, cy = ay + dy * t
+    const dSq = (px - cx) * (px - cx) + (py - cy) * (py - cy)
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq
+      bestArc = acc + segLen * t
+    }
+    acc += segLen
+  }
+  return bestArc
+}
+
+function buildApproachPath(robotDevice, basePoint) {
+  if (!robotDevice?.location || !basePoint) return []
+  const start = { x: Number(robotDevice.location.x), y: Number(robotDevice.location.y) }
+  if (!Number.isFinite(start.x) || !Number.isFinite(start.y)) return []
+  if (Math.hypot(start.x - basePoint.x, start.y - basePoint.y) <= 15) return [basePoint]
+  return computeTerminalRoute([start, basePoint], regions.value).points
+}
+
+const effectiveDevices = computed(() => {
+  if (mode.value === 'live' && currentTask.value) {
+    const escortSteps = mergedSteps.value.filter(s => s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION')
+    const activeEscort = escortSteps.find(s => s.stepStatus === 'EXECUTING')
+    const completedEscorts = escortSteps.filter(s => s.stepStatus === 'COMPLETED')
+    const robotAgentCode = activeEscort?.deviceAgentCode || activeEscort?.agentCode
+    if (robotAgentCode && passengerPickedUp.value) {
+      const legIdx = Math.min(Math.max(0, routeLegs.value.length - 1), completedEscorts.length)
+      const legPts = routeLegs.value[legIdx] || routeInfo.value?.points || []
+      if (legPts.length >= 2) {
+        return devices.value.map(d => {
+          if (d.agentId !== robotAgentCode && d.deviceCode !== robotAgentCode) return d
+          const rx = Number(d.location?.x)
+          const ry = Number(d.location?.y)
+          if (!Number.isFinite(rx) || !Number.isFinite(ry)) return d
+          const sRob = projectDistOnPolyline(legPts, rx, ry)
+          const pt = samplePolylineByDist(legPts, sRob)
+          return { ...d, location: { ...(d.location || {}), x: pt.x, y: pt.y } }
+        })
+      }
+    }
+    return devices.value
+  }
+  if (mode.value !== 'playback' || !currentTask.value || playbackStep.value < 5) {
+    return devices.value
+  }
+  const escortIndices = mergedSteps.value
+    .map((s, idx) => (s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION' ? idx : -1))
+    .filter(idx => idx >= 0)
+  if (escortIndices.length === 0) return devices.value
+
+  const activeIdx = Math.min(mergedSteps.value.length - 1, playbackStep.value - 5)
+  const firstEscortStep = mergedSteps.value[escortIndices[0]]
+  const curStep = mergedSteps.value[activeIdx]
+  const robotAgentCode = curStep?.deviceAgentCode || curStep?.agentCode
+    || firstEscortStep?.deviceAgentCode || firstEscortStep?.agentCode
+  if (!robotAgentCode) return devices.value
+
+  const legs = routeLegs.value
+  const fullRoute = routeInfo.value?.points || []
+  const basePoint = passengerBasePoint.value
+  const returnFrame = 5 + mergedSteps.value.length
+
+  return devices.value.map(d => {
+    if (d.agentId !== robotAgentCode && d.deviceCode !== robotAgentCode) return d
+
+    const approachPts = buildApproachPath(d, basePoint)
+    const defaultPos = { x: Number(d.location?.x ?? 0), y: Number(d.location?.y ?? 0) }
+
+    // 全部结束：机器人已回到默认待命点
+    if (playbackPhase.value === 'DONE') {
+      return d
+    }
+
+    // 返程阶段：沿完整路径原路返回至默认待命点
+    if (playbackStep.value >= returnFrame || playbackPhase.value === 'RETURN') {
+      const revRoute = [...fullRoute].reverse()
+      const revApproach = [...approachPts].reverse()
+      const returnPts = [...revRoute, ...revApproach.slice(1)]
+      if (returnPts.length >= 2) {
+        const len = polylineLength(returnPts)
+        const duration = Math.max(3000, len * 4.5)
+        const t = Math.max(0, Math.min(1, playbackPhaseElapsedMs.value / duration))
+        const pt = samplePolylineByDist(returnPts, t * len)
+        return { ...d, location: { ...(d.location || {}), x: pt.x, y: pt.y } }
+      }
+      return d
+    }
+
+    const escortPos = escortIndices.indexOf(activeIdx)
+    if (escortPos < 0 || legs.length === 0) return d
+    const legPts = legs[Math.min(escortPos, legs.length - 1)] || fullRoute
+    if (legPts.length < 2) return d
+
+    if (playbackPhase.value === 'BUBBLE') {
+      if (escortPos === 0) {
+        // 第1步展示气泡期间，机器人仍在默认待命点准备出发
+        return { ...d, location: { ...(d.location || {}), x: defaultPos.x, y: defaultPos.y } }
+      }
+      const startPt = legPts[0]
+      return { ...d, location: { ...(d.location || {}), x: Math.round(startPt.x), y: Math.round(startPt.y) } }
+    }
+
+    if (playbackPhase.value === 'APPROACH' && escortPos === 0 && approachPts.length >= 2) {
+      const len = polylineLength(approachPts)
+      const duration = Math.max(1800, len * 5)
+      const t = Math.max(0, Math.min(1, playbackPhaseElapsedMs.value / duration))
+      const pt = samplePolylineByDist(approachPts, t * len)
+      return { ...d, location: { ...(d.location || {}), x: pt.x, y: pt.y } }
+    }
+
+    if (playbackPhase.value === 'DWELL') {
+      const endPt = legPts[legPts.length - 1]
+      return { ...d, location: { ...(d.location || {}), x: Math.round(endPt.x), y: Math.round(endPt.y) } }
+    }
+
+    if (playbackPhase.value === 'MOVE') {
+      const legLen = polylineLength(legPts)
+      const duration = Math.max(3000, legLen * 5.5)
+      const t = Math.max(0, Math.min(1, playbackPhaseElapsedMs.value / duration))
+      // 机器人严格贴合蓝色折线，且领先旅客约 26px
+      const pt = samplePolylineByDist(legPts, Math.min(legLen, t * legLen + 26))
+      return { ...d, location: { ...(d.location || {}), x: pt.x, y: pt.y } }
+    }
+
+    return d
+  })
+})
+
 const effectiveViaPoint = computed(() => {
-  const via = sceneParamsObj.value.viaSecurity || (mode.value === 'live' && quickForm.viaSecurity)
+  const sp = sceneParamsObj.value
+  let via = sp.viaSecurity || sp.intermediateDestination || (mode.value === 'live' && quickForm.viaSecurity)
+  if (!via) {
+    const escortNavSteps = mergedSteps.value.filter(s => s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION')
+    if (escortNavSteps.length >= 2) {
+      const firstTarget = escortNavSteps[0]?.inputParams?.targetLocation
+      const destCode = sp.destination || sp.targetCounter || sp.newGate || currentTask.value?.goalParsingResult?.destination
+      if (firstTarget && firstTarget !== destCode) via = firstTarget
+    }
+  }
   return via ? resolveLocation(via, pois.value, devices.value) : null
 })
 
@@ -614,16 +868,30 @@ const effectiveDestPoint = computed(() => {
 })
 
 const routeInfo = computed(() => {
-  const stops = [effectivePassengerPoint.value, effectiveViaPoint.value, effectiveDestPoint.value].filter(Boolean)
+  const stops = [passengerBasePoint.value, effectiveViaPoint.value, effectiveDestPoint.value].filter(Boolean)
   return computeTerminalRoute(stops, regions.value)
 })
 
 const routeStopPoints = computed(() =>
-  [effectivePassengerPoint.value, effectiveViaPoint.value, effectiveDestPoint.value].filter(Boolean)
+  [passengerBasePoint.value, effectiveViaPoint.value, effectiveDestPoint.value].filter(Boolean)
 )
 const routeStopNames = computed(() => routeStopPoints.value.map(p => p.label || '点位'))
 
-const totalPlaybackFrames = computed(() => 4 + mergedSteps.value.length)
+const routeLegs = computed(() => {
+  const stops = routeStopPoints.value
+  if (stops.length < 2) return []
+  const legs = []
+  for (let i = 0; i < stops.length - 1; i++) {
+    legs.push(computeTerminalRoute([stops[i], stops[i + 1]], regions.value).points)
+  }
+  return legs
+})
+
+const hasRobotSteps = computed(() =>
+  mergedSteps.value.some(s => s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION')
+)
+
+const totalPlaybackFrames = computed(() => 4 + mergedSteps.value.length + (hasRobotSteps.value ? 1 : 0))
 
 const visibleStageIndex = computed(() => {
   if (mode.value === 'playback') return Math.min(4, playbackStep.value)
@@ -685,10 +953,13 @@ const mergedSteps = computed(() => {
 
 const visibleSteps = computed(() => {
   if (mode.value === 'live') return mergedSteps.value
-  if (playbackStep.value < 4) return []
-  const count = Math.max(0, playbackStep.value - 3)
+  if (playbackStep.value < 5) return []
+  const count = Math.min(mergedSteps.value.length, playbackStep.value - 4)
   return mergedSteps.value.slice(0, count).map((s, idx) => {
-    const isCurrentPlayback = mode.value === 'playback' && playbackStep.value < totalPlaybackFrames.value && idx === count - 1
+    const isCurrentPlayback = mode.value === 'playback'
+      && playbackStep.value < 5 + mergedSteps.value.length
+      && playbackPhase.value !== 'DONE'
+      && idx === count - 1
     return {
       ...s,
       isActive: isCurrentPlayback,
@@ -735,6 +1006,23 @@ const deviceBubbles = computed(() => {
       commandText: formatReadableCommand(s.capabilityType, s.inputParams) || capabilityLabel(s.capabilityType),
       feedbackText: formatReadableFeedback(s.outputParams, s.reasonCode)
     }
+  })
+})
+
+const mapStepBubbles = computed(() => {
+  if (mode.value === 'playback') {
+    if (playbackPhase.value !== 'BUBBLE') return []
+    if (playbackStep.value < 5 || playbackStep.value >= 5 + mergedSteps.value.length) return []
+    const activeStep = mergedSteps.value[playbackStep.value - 5]
+    if (!activeStep) return []
+    return deviceBubbles.value.filter(b => b.stepSeq === activeStep.stepSeq)
+  }
+  // 实时模式：仅在步骤 EXECUTING 时显示地图气泡，停留约 3 秒后自动隐藏；已完成步骤不再持续显示
+  return deviceBubbles.value.filter(b => {
+    if (b.status !== 'EXECUTING') return false
+    const firstSeen = liveBubbleFirstSeen[b.stepSeq]
+    if (!firstSeen) return true
+    return (liveNow.value - firstSeen) <= 3200
   })
 })
 
@@ -1070,19 +1358,63 @@ async function handleSelectTask(id) {
   if (mode.value === 'playback') resetPlayback()
 }
 
+function getPlaybackLegMetrics(activeIdx) {
+  const escortIndices = mergedSteps.value
+    .map((s, idx) => (s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION' ? idx : -1))
+    .filter(idx => idx >= 0)
+  const escortPos = escortIndices.indexOf(activeIdx)
+  const step = mergedSteps.value[activeIdx]
+  const isRobotStep = escortPos >= 0
+  let approachLen = 0
+  let legLen = 0
+  if (isRobotStep) {
+    const robotAgentCode = step?.deviceAgentCode || step?.agentCode
+    const robotDev = devices.value.find(d => d.agentId === robotAgentCode || d.deviceCode === robotAgentCode)
+    if (escortPos === 0 && robotDev && passengerBasePoint.value) {
+      approachLen = polylineLength(buildApproachPath(robotDev, passengerBasePoint.value))
+    }
+    const legs = routeLegs.value
+    const legPts = legs[Math.min(escortPos, Math.max(0, legs.length - 1))] || routeInfo.value?.points || []
+    legLen = polylineLength(legPts)
+  }
+  return { isRobotStep, escortPos, approachLen, legLen }
+}
+
+function getReturnPathLength() {
+  const firstEscort = mergedSteps.value.find(s => s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION')
+  const robotAgentCode = firstEscort?.deviceAgentCode || firstEscort?.agentCode
+  const robotDev = devices.value.find(d => d.agentId === robotAgentCode || d.deviceCode === robotAgentCode)
+  const fullRoute = routeInfo.value?.points || []
+  const approachPts = buildApproachPath(robotDev, passengerBasePoint.value)
+  const returnPts = [...[...fullRoute].reverse(), ...[...approachPts].reverse().slice(1)]
+  return polylineLength(returnPts)
+}
+
 function resetPlayback() {
   playbackPlaying.value = false
   clearInterval(playbackTimer)
   playbackStep.value = 0
+  playbackPhase.value = 'STAGE'
+  playbackPhaseElapsedMs.value = 0
 }
 
 function stepForwardPlayback() {
   if (mode.value !== 'playback') {
     mode.value = 'playback'
     playbackStep.value = 0
+    playbackPhase.value = 'STAGE'
+    playbackPhaseElapsedMs.value = 0
   }
   if (playbackStep.value < totalPlaybackFrames.value) {
     playbackStep.value += 1
+    playbackPhaseElapsedMs.value = 0
+    if (playbackStep.value < 5) {
+      playbackPhase.value = 'STAGE'
+    } else if (playbackStep.value < 5 + mergedSteps.value.length) {
+      playbackPhase.value = 'DWELL'
+    } else {
+      playbackPhase.value = 'DONE'
+    }
   }
 }
 
@@ -1093,13 +1425,105 @@ function togglePlayback() {
     clearInterval(playbackTimer)
     return
   }
-  if (playbackStep.value >= totalPlaybackFrames.value) playbackStep.value = 0
+  if (playbackStep.value >= totalPlaybackFrames.value || playbackPhase.value === 'DONE') {
+    playbackStep.value = 0
+    playbackPhase.value = 'STAGE'
+    playbackPhaseElapsedMs.value = 0
+  }
   playbackPlaying.value = true
-  const intervalMs = Math.round(1500 / playbackSpeed.value)
+
+  const advanceAfterStep = () => {
+    playbackPhaseElapsedMs.value = 0
+    if (playbackStep.value + 1 < 5 + mergedSteps.value.length) {
+      playbackStep.value += 1
+      playbackPhase.value = 'BUBBLE'
+    } else if (hasRobotSteps.value) {
+      playbackStep.value = 5 + mergedSteps.value.length
+      playbackPhase.value = 'RETURN'
+    } else {
+      playbackPhase.value = 'DONE'
+      playbackPlaying.value = false
+      clearInterval(playbackTimer)
+    }
+  }
+
   playbackTimer = setInterval(() => {
-    if (playbackStep.value < totalPlaybackFrames.value) playbackStep.value += 1
-    else { playbackPlaying.value = false; clearInterval(playbackTimer) }
-  }, intervalMs)
+    const dt = 50 * playbackSpeed.value
+    playbackPhaseElapsedMs.value += dt
+
+    // 前序 5 个规划阶段（0..4）：每个阶段固定停留 3 秒
+    if (playbackStep.value < 5) {
+      if (playbackPhaseElapsedMs.value >= 3000) {
+        playbackStep.value += 1
+        playbackPhaseElapsedMs.value = 0
+        if (playbackStep.value === 5) {
+          if (mergedSteps.value.length > 0) {
+            playbackPhase.value = 'BUBBLE'
+          } else {
+            playbackPhase.value = 'DONE'
+            playbackPlaying.value = false
+            clearInterval(playbackTimer)
+          }
+        }
+      }
+      return
+    }
+
+    // 返程阶段：机器人沿完整规划路径原路返回默认待命点
+    if (playbackStep.value >= 5 + mergedSteps.value.length || playbackPhase.value === 'RETURN') {
+      const returnLen = getReturnPathLength()
+      const duration = Math.max(3000, returnLen * 4.5)
+      if (playbackPhaseElapsedMs.value >= duration) {
+        playbackPhase.value = 'DONE'
+        playbackPhaseElapsedMs.value = 0
+        playbackPlaying.value = false
+        clearInterval(playbackTimer)
+      }
+      return
+    }
+
+    // 执行步骤阶段（5 .. 4 + N）
+    const activeIdx = playbackStep.value - 5
+    const { isRobotStep, escortPos, approachLen, legLen } = getPlaybackLegMetrics(activeIdx)
+
+    if (playbackPhase.value === 'BUBBLE') {
+      // 先展示执行气泡并停留 3 秒，随后自动消失并开始移动
+      if (playbackPhaseElapsedMs.value >= 3000) {
+        playbackPhaseElapsedMs.value = 0
+        if (isRobotStep) {
+          playbackPhase.value = (escortPos === 0 && approachLen > 15) ? 'APPROACH' : 'MOVE'
+        } else {
+          advanceAfterStep()
+        }
+      }
+      return
+    }
+
+    if (playbackPhase.value === 'APPROACH') {
+      const duration = Math.max(1800, approachLen * 5)
+      if (playbackPhaseElapsedMs.value >= duration) {
+        playbackPhaseElapsedMs.value = 0
+        playbackPhase.value = 'MOVE'
+      }
+      return
+    }
+
+    if (playbackPhase.value === 'MOVE') {
+      const duration = Math.max(3000, legLen * 5.5)
+      if (playbackPhaseElapsedMs.value >= duration) {
+        playbackPhaseElapsedMs.value = 0
+        playbackPhase.value = 'DWELL'
+      }
+      return
+    }
+
+    if (playbackPhase.value === 'DWELL') {
+      // 到达节点后固定会合停留 3 秒，再进入下一步或返程
+      if (playbackPhaseElapsedMs.value >= 3000) {
+        advanceAfterStep()
+      }
+    }
+  }, 50)
 }
 
 async function handleQuickSubmit() {
@@ -1165,11 +1589,26 @@ async function handleQuickSubmit() {
   }
 }
 
+watch(() => currentTask.value?.id, () => {
+  for (const k of Object.keys(liveBubbleFirstSeen)) delete liveBubbleFirstSeen[k]
+})
+
+watch(mergedSteps, (steps) => {
+  const now = Date.now()
+  for (const s of steps) {
+    if (s.stepStatus === 'EXECUTING' && !liveBubbleFirstSeen[s.stepSeq]) {
+      liveBubbleFirstSeen[s.stepSeq] = now
+    }
+  }
+}, { immediate: true })
+
 watch(mode, (val) => {
   if (val === 'live') {
     playbackPlaying.value = false
     clearInterval(playbackTimer)
     playbackStep.value = 99
+    playbackPhase.value = 'DONE'
+    playbackPhaseElapsedMs.value = 0
   } else {
     resetPlayback()
   }
@@ -1180,6 +1619,7 @@ onMounted(async () => {
   const scheduleLivePoll = () => {
     const delay = (mode.value === 'live' && isRunning(currentTask.value?.status)) ? 350 : 2000
     liveTimer = setTimeout(async () => {
+      liveNow.value = Date.now()
       if (mode.value === 'live' && selectedTaskId.value) {
         await Promise.all([loadSnapshot(), loadTaskDetails(selectedTaskId.value)]).catch(() => {})
       }

@@ -44,6 +44,8 @@ public class TaskExecutionOrchestrator {
     private TerminalMapMapper terminalMapMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SpatialRuleConfig spatialRuleConfig;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.airport.ai.device.DeviceAdapterClient deviceAdapterClient;
     @org.springframework.beans.factory.annotation.Value("${app.device.fixed-device-strict-zone:true}")
     private boolean fixedDeviceStrictZone = true;
     @org.springframework.beans.factory.annotation.Value("${app.device.fixed-max-service-distance:650}")
@@ -274,7 +276,7 @@ public class TaskExecutionOrchestrator {
 
         try {
             deviceAgentMessagingService.requestTaskAcceptance(chosen.agent.getAgentCode(), commandId, taskId, stepSeq,
-                    capabilityType, parameterResolver.resolve(taskId, planVersionId, step));
+                    capabilityType, resolveExecutionParams(taskId, planVersionId, step));
         } catch (RuntimeException ex) {
             taskEventService.append(taskId, "DEVICE_COMMAND_SEND_FAILED", "SYSTEM", "DEVICE_API_ERROR",
                     "向设备代理" + chosen.agent.getAgentCode() + "发送承接请求失败: " + ex.getMessage());
@@ -452,7 +454,7 @@ public class TaskExecutionOrchestrator {
         }
 
         Map<String, Object> step = findStep(assignment.getPlanVersionId(), assignment.getStepSeq());
-        Map<String, Object> resolvedParams = parameterResolver.resolve(assignment.getTaskId(), assignment.getPlanVersionId(), step);
+        Map<String, Object> resolvedParams = resolveExecutionParams(assignment.getTaskId(), assignment.getPlanVersionId(), step);
         List<String> motionSafetyHits = MotionSafetyGuard.detect(step);
         if (motionSafetyHits.isEmpty() && resolvedParams != null) {
             motionSafetyHits = MotionSafetyGuard.detect(Map.of("inputParams", resolvedParams));
@@ -622,7 +624,7 @@ public class TaskExecutionOrchestrator {
             try {
                 deviceAgentMessagingService.executeCapability(agentCode, commandId, assignment.getTaskId(),
                         assignment.getStepSeq(), String.valueOf(step.get("capabilityType")),
-                        assignment.getRetryCount(), parameterResolver.resolve(assignment.getTaskId(), assignment.getPlanVersionId(), step));
+                        assignment.getRetryCount(), resolveExecutionParams(assignment.getTaskId(), assignment.getPlanVersionId(), step));
             } catch (RuntimeException ex) {
                 onExecutionFeedback(agentCode, commandId, assignment.getRetryCount(), "FAILED", "DEVICE_API_ERROR",
                         Map.of("message", ex.getMessage() == null ? "device call failed" : ex.getMessage()));
@@ -798,6 +800,7 @@ public class TaskExecutionOrchestrator {
                 taskMapper.update(task);
                 taskEventService.append(taskId, "TASK_PENDING_MANUAL", "SYSTEM", "FLIGHT_PUBLICATION_UNAVAILABLE",
                         task.getFailureReason());
+                returnMobileRobotsToDefaultPosition(all);
                 return;
             }
             task.setStatus(TaskStatus.COMPLETED);
@@ -833,6 +836,7 @@ public class TaskExecutionOrchestrator {
 
             taskEventService.append(taskId, "TASK_COMPLETED", "SYSTEM", "FLIGHT_CHANGE_RESPONSE_COMPLETED",
                     toJson(completedDetail));
+            returnMobileRobotsToDefaultPosition(all);
             return;
         }
 
@@ -853,6 +857,7 @@ public class TaskExecutionOrchestrator {
                 String detail = "超规行李处置闭环完成（临时业务编号: " + baggageId + "）：已完成行李测量、超规告警上报、航显办理说明发布，以及移动机器人至" + targetLoc + "的空间引导；全部步骤均已执行完成。";
                 taskEventService.append(taskId, "TASK_COMPLETED", "SYSTEM", "OVERSIZE_HANDLING_CLOSED_LOOP", detail);
             }
+            returnMobileRobotsToDefaultPosition(all);
             return;
         }
 
@@ -876,6 +881,7 @@ public class TaskExecutionOrchestrator {
                 String detail = "特殊旅客服务（" + assistanceType + "，" + origin + "->" + destination
                         + "）：已发布智慧航显会合信息提示；移动服务设备无可用候选，已记录未完成陪同并转人工协助接续。";
                 taskEventService.append(taskId, "TASK_PENDING_MANUAL", "SYSTEM", "MOBILE_ROBOT_UNAVAILABLE", detail);
+                returnMobileRobotsToDefaultPosition(all);
             } else {
                 // TC-077.S3 / SRS_F025.R09: 完成后记录服务处理结果与完整事件时间线
                 task.setStatus(TaskStatus.COMPLETED);
@@ -885,6 +891,7 @@ public class TaskExecutionOrchestrator {
                 String detail = "特殊旅客服务闭环完成（" + assistanceType + "，" + origin + "->" + destination
                         + "）：已完成智慧航显会合提示发布、移动机器人现场通知与全程陪同引导服务；全部步骤均已执行完成。";
                 taskEventService.append(taskId, "TASK_COMPLETED", "SYSTEM", "SPECIAL_PASSENGER_SERVICE_COMPLETED", detail);
+                returnMobileRobotsToDefaultPosition(all);
             }
             return;
         }
@@ -894,6 +901,7 @@ public class TaskExecutionOrchestrator {
         taskMapper.update(task);
         taskExceptionService.archiveAllUnresolvedOnTaskComplete(taskId);
         taskEventService.append(taskId, "TASK_COMPLETED", "SYSTEM", null, "全部步骤完成条件均已满足，任务完成");
+        returnMobileRobotsToDefaultPosition(all);
         if (Boolean.TRUE.equals(task.getIsDryRun())) dryRunLifecycle.finish(taskId, true, "所有步骤均收到实际设备成功反馈");
     }
 
@@ -929,6 +937,75 @@ public class TaskExecutionOrchestrator {
             agent.setCurrentStepSeq(null);
             deviceAgentMapper.update(agent);
         });
+    }
+
+    private record DefaultRobotPosition(String areaCode, java.math.BigDecimal x, java.math.BigDecimal y) {}
+
+    private static volatile Map<String, DefaultRobotPosition> defaultRobotPositions;
+
+    private static Map<String, DefaultRobotPosition> loadDefaultRobotPositions() {
+        if (defaultRobotPositions != null) return defaultRobotPositions;
+        Map<String, DefaultRobotPosition> loaded = new LinkedHashMap<>();
+        try (var stream = new org.springframework.core.io.ClassPathResource("demo-f2/devices.json").getInputStream()) {
+            var root = MAPPER.readTree(stream);
+            if (root.isArray()) {
+                for (var item : root) {
+                    if ("MOBILE_ROBOT".equals(item.path("simulatedDeviceType").asText())) {
+                        String code = item.path("deviceCode").asText("");
+                        String areaCode = item.path("areaCode").asText("隔离区外");
+                        java.math.BigDecimal x = item.path("positionX").decimalValue();
+                        java.math.BigDecimal y = item.path("positionY").decimalValue();
+                        if (!code.isBlank()) {
+                            loaded.put(code, new DefaultRobotPosition(areaCode, x, y));
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        defaultRobotPositions = Map.copyOf(loaded);
+        return defaultRobotPositions;
+    }
+
+    /** 任务终结（完成/失败/人工终止/转人工）后，将参与该任务的空闲移动服务机器人复位到标准演示数据集默认位置。 */
+    public void returnMobileRobotsForTask(Long taskId) {
+        if (taskId == null) return;
+        taskMapper.findById(taskId).ifPresent(task -> {
+            if (task.getCurrentPlanVersionId() == null) return;
+            List<TaskStepAssignment> all = assignmentMapper.findByPlanVersionIdOrderByStepSeqAsc(task.getCurrentPlanVersionId());
+            returnMobileRobotsToDefaultPosition(all);
+        });
+    }
+
+    /** 任务完成后，将本次参与执行的空闲移动服务机器人自动复位到标准演示数据集定义的默认初始位置待命。 */
+    private void returnMobileRobotsToDefaultPosition(List<TaskStepAssignment> assignments) {
+        if (assignments == null || assignments.isEmpty()) return;
+        Map<String, DefaultRobotPosition> defaults = loadDefaultRobotPositions();
+        if (defaults.isEmpty()) return;
+
+        java.util.Set<Long> handledAgentIds = new java.util.HashSet<>();
+        for (TaskStepAssignment assignment : assignments) {
+            Long agentId = assignment.getDeviceAgentId();
+            if (agentId == null || !handledAgentIds.add(agentId)) continue;
+            deviceAgentMapper.findById(agentId).ifPresent(agent -> {
+                if (agent.getCurrentTaskId() != null || !"IDLE".equals(agent.getWorkStatus())) return;
+                Device device = deviceMapper.findById(agent.getDeviceId()).orElse(null);
+                if (device == null || !"MOBILE_ROBOT".equals(device.getSimulatedDeviceType())) return;
+                DefaultRobotPosition pos = defaults.get(device.getDeviceCode());
+                if (pos == null) return;
+                device.setAreaCode(pos.areaCode());
+                device.setPositionX(pos.x());
+                device.setPositionY(pos.y());
+                device.setUpdatedAt(LocalDateTime.now());
+                deviceMapper.update(device);
+                if (deviceAdapterClient != null && device.getAccessEndpoint() != null && !device.getAccessEndpoint().isBlank()) {
+                    try {
+                        deviceAdapterClient.updateSimulatorLocation(device, pos.x(), pos.y(), pos.areaCode());
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
     }
 
     /**
@@ -1023,6 +1100,17 @@ public class TaskExecutionOrchestrator {
             targetY = asBigDecimal(inputParams.get("targetY"));
         }
         String targetIsolationZone = null;
+        // 首个移动服务机器人引导/陪同步骤优先按“旅客/行李所在起点”计算调度距离，确保选出离旅客最近的机器人
+        boolean usePassengerOriginForDispatch = preferredSameRobotAgentId == null
+                && ("CAP_ESCORT".equals(capabilityType) || "CAP_NAVIGATION".equals(capabilityType));
+        if (usePassengerOriginForDispatch && terminalMapMapper != null) {
+            Map<String, Object> originPoi = resolvePassengerOriginPoi(planVersionId);
+            if (originPoi != null && originPoi.get("x") instanceof Number nx && originPoi.get("y") instanceof Number ny) {
+                targetX = BigDecimal.valueOf(nx.doubleValue());
+                targetY = BigDecimal.valueOf(ny.doubleValue());
+                targetIsolationZone = SpatialRuleConfig.resolveIsolationZone(originPoi);
+            }
+        }
         if ((targetX == null || targetY == null) && terminalMapMapper != null) {
             Map<String, Object> poi = resolveTargetPoiForStep(step, inputParams, planVersionId, stepSeq, taskFamily);
             if (poi != null) {
@@ -1133,6 +1221,66 @@ public class TaskExecutionOrchestrator {
     private boolean deviceHasCapability(Long deviceId, String capabilityType) {
         return deviceCapabilityMapper.existsByDeviceIdAndCapabilityTypeAndCapabilityStatus(
                 deviceId, capabilityType, "ENABLED");
+    }
+
+    private Map<String, Object> resolveExecutionParams(Long taskId, Long planVersionId, Map<String, Object> step) {
+        return parameterResolver.resolve(taskId, planVersionId, step);
+    }
+
+    private boolean hasPriorRobotMovement(Long planVersionId, Integer stepSeq) {
+        if (planVersionId == null || stepSeq == null || stepSeq <= 1) return false;
+        PlanVersion pv = planVersionMapper.findById(planVersionId).orElse(null);
+        if (pv == null) return false;
+        for (Map<String, Object> prev : parseSteps(pv.getPlanSteps())) {
+            if (PlanStepRules.isConditionNode(prev)) continue;
+            Integer pSeq = asInteger(prev.get("stepSeq"));
+            if (pSeq == null || pSeq >= stepSeq) continue;
+            String cap = String.valueOf(prev.get("capabilityType"));
+            if (!"CAP_NAVIGATION".equals(cap) && !"CAP_ESCORT".equals(cap)) continue;
+            var prevAssign = assignmentMapper.findByPlanVersionIdAndStepSeq(planVersionId, pSeq).orElse(null);
+            if (prevAssign != null && "COMPLETED".equals(prevAssign.getStepStatus())) return true;
+        }
+        return false;
+    }
+
+    private Map<String, Object> resolvePassengerOriginPoi(Long planVersionId) {
+        if (planVersionId == null || terminalMapMapper == null) return null;
+        try {
+            PlanVersion pv = planVersionMapper.findById(planVersionId).orElse(null);
+            if (pv == null || pv.getTaskId() == null) return null;
+            Task task = taskMapper.findById(pv.getTaskId()).orElse(null);
+            if (task == null) return null;
+            Map<String, Object> scene = fromJsonMap(task.getSceneParams());
+            Map<String, Object> parsed = fromJsonMap(task.getGoalParsingResult());
+            List<Map<String, Object>> pois = terminalMapMapper.findAllPois();
+            Map<String, Map<String, Object>> index = new java.util.HashMap<>();
+            if (pois != null) {
+                for (Map<String, Object> p : pois) {
+                    if (p.get("poiCode") != null) index.put(String.valueOf(p.get("poiCode")).trim().toUpperCase(), p);
+                    if (p.get("poiName") != null) index.putIfAbsent(String.valueOf(p.get("poiName")).trim().toUpperCase(), p);
+                }
+            }
+            for (String key : List.of("origin", "startLocation", "originLocation", "baggageLocation")) {
+                Object raw = scene.get(key);
+                if (raw != null && !String.valueOf(raw).isBlank()) {
+                    Map<String, Object> poi = lookupPoiText(raw, index);
+                    if (poi != null) return poi;
+                }
+            }
+            if (parsed.get("origin") != null && !String.valueOf(parsed.get("origin")).isBlank()) {
+                Map<String, Object> poi = lookupPoiText(parsed.get("origin"), index);
+                if (poi != null) return poi;
+            }
+            if (scene.get("passengerX") instanceof Number px && scene.get("passengerY") instanceof Number py) {
+                Map<String, Object> coord = new LinkedHashMap<>();
+                coord.put("x", px.doubleValue());
+                coord.put("y", py.doubleValue());
+                return coord;
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private boolean hasExplicitPassengerOrigin(Long planVersionId) {
@@ -1300,7 +1448,8 @@ public class TaskExecutionOrchestrator {
     private Map<String, Object> fromJsonMap(String json) {
         if (json == null || json.isBlank()) return new HashMap<>();
         try {
-            return MAPPER.readValue(json, Map.class);
+            Map<String, Object> map = MAPPER.readValue(json, Map.class);
+            return map != null ? map : new HashMap<>();
         } catch (Exception e) {
             return new HashMap<>();
         }

@@ -104,7 +104,11 @@ public class ReplanningService {
     }
 
     private PlanStartInfo replanCore(Long taskId, Integer failedStepSeq, String reason) {
-        Task task = taskMapper.findById(taskId).orElseThrow();
+        Task task = taskMapper.findById(taskId).orElse(null);
+        if (task == null) {
+            log.warn("Task {} is not yet visible in REQUIRES_NEW transaction during replanning; skipping replan", taskId);
+            return null;
+        }
         if (Boolean.TRUE.equals(task.getReplanUsed())) {
             toPendingManual(task, failedStepSeq, "ERR_REPLAN_LIMIT_EXCEEDED", "重新规划机会已使用，不允许第二次请求");
             return null;

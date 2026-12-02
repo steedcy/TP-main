@@ -100,8 +100,8 @@
           <a-empty v-if="!filteredEvents.length" description="暂无事件记录" />
           <a-timeline v-else>
             <a-timeline-item v-for="e in filteredEvents" :key="e.id">
-              {{ e.occurredAt }} - <b>{{ e.eventType }}</b> - {{ triggerLabel(e.trigger) }}
-              <span v-if="e.reasonCode">（{{ e.reasonCode }}）</span>
+              {{ e.occurredAt }} - <b>{{ translateEventType(e.eventType) }}</b> - {{ triggerLabel(e.trigger) }}
+              <span v-if="e.reasonCode" style="color: #fa8c16">（原因：{{ translateEventReasonCode(e.reasonCode) }}）</span>
               <div v-if="e.detailSummary">{{ replaceCapabilityCodesInText(e.detailSummary) }}</div>
             </a-timeline-item>
           </a-timeline>
@@ -117,6 +117,7 @@ import dayjs from 'dayjs'
 import { listTasks, getTask, getTaskEvents, getPlanVersions, getStepAssignments, listTaskExceptions } from '../../api/task'
 import { listTaskDefinitions } from '../../api/taskDefinition'
 import { capabilityLabel, replaceCapabilityCodesInText } from '../../constants/capability'
+import { translateEventType, translateEventReasonCode } from '../../constants/taskDisplay'
 
 const filters = reactive({ taskCode: '', taskFamily: undefined, status: undefined })
 const taskDefinitions = ref([])
@@ -185,7 +186,7 @@ const resultSummary = computed(() => {
 
 // 事件类型选项按当前任务实际出现过的类型动态生成，避免维护一份可能过时的全量枚举
 const eventTypeOptions = computed(() =>
-  [...new Set(events.value.map((e) => e.eventType))].map((t) => ({ value: t, label: t }))
+  [...new Set(events.value.map((e) => e.eventType))].map((t) => ({ value: t, label: translateEventType(t) }))
 )
 const filteredEvents = computed(() => {
   if (!eventTypeFilter.value.length) return events.value

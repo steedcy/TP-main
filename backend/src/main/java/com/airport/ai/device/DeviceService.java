@@ -18,7 +18,7 @@ import java.util.UUID;
 
 /**
  * 对应5.2.1设备档案与连接测试、5.2.2设备代理生命周期管理。接入总量上限为TBD-01拍板结论：
- * 演示配置≤10，系统性能设计上限≤20，做成可配置项而非硬编码常量。
+ * 演示配置≤10，系统性能设计上限≤30，做成可配置项而非硬编码常量。
  */
 @Service
 public class DeviceService {
@@ -41,7 +41,7 @@ public class DeviceService {
                           DeviceEventService deviceEventService,
                           DeviceAdapterClient deviceAdapterClient,
                           ApplicationEventPublisher eventPublisher,
-                          @Value("${app.device.max-access-objects-system:20}") int maxAccessObjectsSystem,
+                          @Value("${app.device.max-access-objects-system:30}") int maxAccessObjectsSystem,
                           DeviceCapabilityMapper deviceCapabilityMapper,
                           @org.springframework.context.annotation.Lazy com.airport.ai.task.TaskExceptionService taskExceptionService,
                           @Value("${app.device.preset-areas:隔离区内,隔离区外}") String presetAreas,

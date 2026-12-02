@@ -1,6 +1,7 @@
 package com.airport.ai.planning;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 对应5.4.1界面元素"解析结果""待补充问题"、附录B 5.2节目标理解服务响应体
@@ -21,6 +22,8 @@ public class GoalUnderstandingResponse {
     private boolean unrelatedToAnyFamily;
     /** 系统按目标内容判定出的任务族（运行操作员未指定任务族时使用） */
     private String inferredTaskFamily;
+    /** 从自然语言目标或补充回答中抽取的结构化场景参数（仅包含明确提及的字段，可选） */
+    private Map<String, Object> extractedSceneParams;
 
     public boolean isSuccess() {
         return "0".equals(resultCode);
@@ -46,4 +49,6 @@ public class GoalUnderstandingResponse {
     public void setUnrelatedToAnyFamily(boolean unrelatedToAnyFamily) { this.unrelatedToAnyFamily = unrelatedToAnyFamily; }
     public String getInferredTaskFamily() { return inferredTaskFamily; }
     public void setInferredTaskFamily(String inferredTaskFamily) { this.inferredTaskFamily = inferredTaskFamily; }
+    public Map<String, Object> getExtractedSceneParams() { return extractedSceneParams; }
+    public void setExtractedSceneParams(Map<String, Object> extractedSceneParams) { this.extractedSceneParams = extractedSceneParams; }
 }

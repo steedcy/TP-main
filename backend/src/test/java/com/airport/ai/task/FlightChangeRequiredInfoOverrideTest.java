@@ -107,4 +107,29 @@ class FlightChangeRequiredInfoOverrideTest {
         assertEquals("[\"请补充变更后的航班时间\"]", task.getMissingInfoQuestions());
         assertFalse(task.getMissingInfoQuestions().contains("机器人"));
     }
+
+    @Test
+    void extractedSceneParamsFromGoalUnderstandingAutoFillMissingFlightFieldsAndSkipClarification() {
+        Task task = task("{}");
+        GoalUnderstandingResponse response = new GoalUnderstandingResponse();
+        response.setResultCode("0");
+        response.setInfoComplete(true);
+        response.setMissingInfoQuestions(List.of());
+        response.setInferredTaskFamily("FLIGHT_CHANGE_RESPONSE");
+        response.setExtractedSceneParams(Map.of(
+                "flightNumber", "MU5678",
+                "changeType", "延误",
+                "originalTime", "2026-11-30T10:00:00",
+                "newTime", "2026-11-30T11:30:00",
+                "changeDescription", "因航路天气延误90分钟"));
+        when(model.understand(any())).thenReturn(response);
+
+        clarify();
+
+        verify(planning).advance(260L);
+        assertNull(task.getMissingInfoQuestions());
+        assertTrue(task.getSceneParams().contains("\"flightNumber\":\"MU5678\""));
+        assertTrue(task.getSceneParams().contains("\"changeType\":\"DELAY\""));
+        assertTrue(task.getSceneParams().contains("\"newTime\":\"2026-11-30T11:30:00\""));
+    }
 }

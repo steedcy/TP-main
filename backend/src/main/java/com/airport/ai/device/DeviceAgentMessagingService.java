@@ -174,6 +174,11 @@ public class DeviceAgentMessagingService {
         request.setInputParams(inputParams);
         request.setIssuedAt(OffsetDateTime.now());
         request.setDeadline(request.getIssuedAt().plusSeconds(commandTimeoutSeconds));
+        if ("EXECUTE_CAPABILITY".equals(commandType)
+                && ("CAP_NAVIGATION".equals(capabilityType) || "CAP_ESCORT".equals(capabilityType))
+                && task != null && (stepSeq == null || stepSeq <= 1)) {
+            populatePickupLocation(request, task);
+        }
         String serialized = toJson(request);
 
         DeviceCommandRecord record = new DeviceCommandRecord();
@@ -258,6 +263,34 @@ public class DeviceAgentMessagingService {
                                     String reasonCode, String detailSummary) {
         if (deviceEventService != null && agentId != null) {
             deviceEventService.appendBlockedMessage(agentId, eventType, commandId, reasonCode, detailSummary);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void populatePickupLocation(DeviceCommandRequest request, Task task) {
+        try {
+            Map<String, Object> scene = task.getSceneParams() == null || task.getSceneParams().isBlank() || "null".equals(task.getSceneParams())
+                    ? Map.of() : objectMapper.readValue(task.getSceneParams(), Map.class);
+            Map<String, Object> parsed = task.getGoalParsingResult() == null || task.getGoalParsingResult().isBlank() || "null".equals(task.getGoalParsingResult())
+                    ? Map.of() : objectMapper.readValue(task.getGoalParsingResult(), Map.class);
+            if (scene != null) {
+                for (String key : java.util.List.of("origin", "startLocation", "originLocation", "baggageLocation")) {
+                    Object val = scene.get(key);
+                    if (val != null && !String.valueOf(val).isBlank()) {
+                        request.setPickupLocation(com.airport.ai.task.TerminalLocationNormalizer.normalize(String.valueOf(val).trim()));
+                        return;
+                    }
+                }
+                if (scene.get("passengerX") instanceof Number px && scene.get("passengerY") instanceof Number py) {
+                    request.setPickupX(px.doubleValue());
+                    request.setPickupY(py.doubleValue());
+                    return;
+                }
+            }
+            if (parsed != null && parsed.get("origin") != null && !String.valueOf(parsed.get("origin")).isBlank()) {
+                request.setPickupLocation(com.airport.ai.task.TerminalLocationNormalizer.normalize(String.valueOf(parsed.get("origin")).trim()));
+            }
+        } catch (Exception ignored) {
         }
     }
 

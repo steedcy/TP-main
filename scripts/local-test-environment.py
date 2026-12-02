@@ -3,11 +3,13 @@
 Use the bundled Python: configure, start, status, smoke, or fault DEVICE MODE.
 This is readiness verification, not the formal 95-case campaign.
 """
-import argparse, base64, ctypes, datetime, json, os, pathlib, shutil, signal, socket, subprocess, sys, time
+import argparse, base64, concurrent.futures, contextlib, ctypes, datetime, hashlib, json, os, pathlib, shutil, signal, socket, subprocess, sys, threading, time, zipfile
 import urllib.request, urllib.error
 IS_WINDOWS = os.name == 'nt'
 if IS_WINDOWS:
-    import winreg
+    import msvcrt, winreg
+
+PROCESS_LOCK = threading.Lock()
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 LOCAL=ROOT/'.local-test'; LOCAL.mkdir(exist_ok=True)
@@ -90,18 +92,89 @@ def env():
                 except OSError: pass
     return result
 
+@contextlib.contextmanager
+def startup_lock():
+    lock_path=LOCAL/'startup.lock'
+    fp=open(lock_path,'a+b')
+    locked=False
+    try:
+        fp.seek(0)
+        if lock_path.stat().st_size==0:
+            fp.write(b'L'); fp.flush(); fp.seek(0)
+        try:
+            if IS_WINDOWS: msvcrt.locking(fp.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(fp.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+            locked=True
+        except OSError:
+            raise RuntimeError('检测到另一个启动流程正在运行（.local-test/startup.lock），请等待其完成，勿重复双击 start-all.cmd') from None
+        yield
+    finally:
+        if locked:
+            try:
+                fp.seek(0)
+                if IS_WINDOWS: msvcrt.locking(fp.fileno(),msvcrt.LK_UNLCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(fp.fileno(),fcntl.LOCK_UN)
+            except OSError:
+                pass
+        fp.close()
+
+def prepare_exploded_jar(jar_path, prefix):
+    if not jar_path.is_file():
+        raise RuntimeError(f'Missing runtime artifact: {jar_path}; please run mvn package first')
+    h=hashlib.sha256()
+    with jar_path.open('rb') as f:
+        while True:
+            chunk=f.read(65536)
+            if not chunk: break
+            h.update(chunk)
+    digest=h.hexdigest()[:12]
+    target=LOCAL/'runtime'/f'{prefix}-exploded'/digest
+    marker=target/'.ready'
+    if marker.is_file() and (target/'BOOT-INF/classes').is_dir():
+        return target
+    try:
+        with zipfile.ZipFile(jar_path) as zf:
+            names=[n for n in zf.namelist() if n.startswith('BOOT-INF/classes/') or n.startswith('BOOT-INF/lib/')]
+            if not names: return None
+            target.mkdir(parents=True,exist_ok=True)
+            for name in names:
+                out=(target/name).resolve()
+                if not str(out).startswith(str(target.resolve())): continue
+                if name.endswith('/'): out.mkdir(parents=True,exist_ok=True)
+                else:
+                    out.parent.mkdir(parents=True,exist_ok=True)
+                    with zf.open(name) as src, out.open('wb') as dst:
+                        shutil.copyfileobj(src,dst)
+        marker.write_text(digest,encoding='utf-8')
+        return target
+    except Exception:
+        return None
+
+def tail_log(log_path, max_lines=15):
+    try:
+        lines=log_path.read_text(encoding='utf-8',errors='replace').splitlines()
+        return '\n'.join(lines[-max_lines:])
+    except Exception:
+        return ''
+
 def launch(key,command,environment):
     log=open(LOCAL/(key+'.log'),'ab',buffering=0)
     kwargs={'cwd':ROOT,'env':environment,'stdin':subprocess.DEVNULL,'stdout':log,'stderr':subprocess.STDOUT}
     if IS_WINDOWS: kwargs['creationflags']=subprocess.CREATE_NO_WINDOW
     else: kwargs['start_new_session']=True
     proc=subprocess.Popen(command,**kwargs)
-    processes=load(LOCAL/'processes.json') if (LOCAL/'processes.json').exists() else {}
-    processes[key]={'pid':proc.pid,'startedAt':stamp()};save(LOCAL/'processes.json',processes)
+    with PROCESS_LOCK:
+        processes=load(LOCAL/'processes.json') if (LOCAL/'processes.json').exists() else {}
+        processes[key]={'pid':proc.pid,'startedAt':stamp()};save(LOCAL/'processes.json',processes)
+    return proc
 
 def port_open(host,port):
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
-        sock.settimeout(1.0)
+        sock.settimeout(0.5)
         return sock.connect_ex((host,port))==0
 
 def stop_services(target='*'):
@@ -125,26 +198,40 @@ def stop_services(target='*'):
             except ProcessLookupError:
                 pass
 
-def wait_health(url,token=None):
+def wait_health(url,token=None,proc=None,log_path=None):
     deadline=time.monotonic()+90
     while time.monotonic()<deadline:
+        if proc is not None and proc.poll() is not None:
+            snippet=tail_log(log_path) if log_path else ''
+            detail=f'\n--- {log_path.name} tail ---\n{snippet}' if snippet else ''
+            raise RuntimeError(f'Service process exited prematurely (code {proc.returncode}){detail}')
         try: return request(url,token=token,timeout=2)
-        except Exception: time.sleep(1)
+        except Exception: time.sleep(0.3)
     raise RuntimeError('Service did not become ready; inspect .local-test logs')
 
 def start_backend(provider='moonshot'):
     java=shutil.which('java'); jar=ROOT/'backend/target/airport-ai-app-1.0.0.jar'
+    if not java: raise RuntimeError('Java 17+ is required on PATH')
     try:
         if request('http://127.0.0.1:8080/actuator/health',timeout=2).get('status')=='UP':
-            print('Backend already healthy; use the profile switch action to restart it');return
+            print('Backend already healthy; use the profile switch action to restart it',flush=True);return
     except Exception: pass
+    t0=time.monotonic()
     runtime=LOCAL/'runtime';runtime.mkdir(exist_ok=True)
-    runnable=runtime/'backend.jar';shutil.copy2(jar,runnable)
+    unpacked=prepare_exploded_jar(jar,'backend')
     environment=env()
     if provider=='fault': environment.update(PLANNING_MODEL_PROVIDER='external',PLANNING_MODEL_ENDPOINT='http://127.0.0.1:8099',PLANNING_MODEL_API_KEY='local-fixture')
     else: environment['PLANNING_MODEL_PROVIDER']='moonshot'
-    launch('backend',[java,'-Xms128m','-Xmx384m','-XX:+UseSerialGC','-jar',str(runnable)],environment)
-    health=wait_health('http://127.0.0.1:8080/actuator/health'); print('Backend health:',health.get('status'))
+    jvm_flags=[java,'-Xms256m','-Xmx512m','-XX:+UseG1GC','-XX:+TieredCompilation','-XX:TieredStopAtLevel=1','-Xshare:auto','-Dspring.jmx.enabled=false','-Dspring.main.banner-mode=off']
+    if unpacked is not None:
+        cp=f"{unpacked/'BOOT-INF/classes'}{os.pathsep}{unpacked/'BOOT-INF/lib/*'}"
+        cmd=jvm_flags+['-cp',cp,'com.airport.ai.AirportAiApplication']
+    else:
+        runnable=runtime/'backend.jar';shutil.copy2(jar,runnable)
+        cmd=jvm_flags+['-jar',str(runnable)]
+    proc=launch('backend',cmd,environment)
+    health=wait_health('http://127.0.0.1:8080/actuator/health',proc=proc,log_path=LOCAL/'backend.log')
+    print(f"Backend health: {health.get('status')} ({time.monotonic()-t0:.1f}s)",flush=True)
 
 def start_simulator(device,token,agent=None):
     port=int(device['accessEndpoint'].rsplit(':',1)[1]); environment=env()
@@ -161,8 +248,16 @@ def start_simulator(device,token,agent=None):
     if agent:
         environment['SIMULATOR_AGENT_CODE']=agent
         environment['SIMULATOR_REPORT_URL']='http://127.0.0.1:8080/device-api/v1/agents/'+agent+'/report'
-    launch(device['deviceCode'],[shutil.which('java'),'-Xms32m','-Xmx128m','-XX:MaxMetaspaceSize=128m','-XX:+UseSerialGC','-jar',str(ROOT/'simulator/target/device-simulator-runtime.jar')],environment)
-    wait_health(device['accessEndpoint']+'/device-api/v1/health?nonce=local-preparation',token)
+    sim_jar=ROOT/'simulator/target/device-simulator-runtime.jar'
+    unpacked=prepare_exploded_jar(sim_jar,'simulator')
+    jvm_flags=[shutil.which('java'),'-Xms32m','-Xmx128m','-XX:MaxMetaspaceSize=96m','-XX:+UseSerialGC','-XX:+TieredCompilation','-XX:TieredStopAtLevel=1','-Xshare:auto','-Dspring.jmx.enabled=false','-Dspring.main.banner-mode=off']
+    if unpacked is not None:
+        cp=f"{unpacked/'BOOT-INF/classes'}{os.pathsep}{unpacked/'BOOT-INF/lib/*'}"
+        cmd=jvm_flags+['-cp',cp,'com.airport.ai.simulator.SimulatorFastMain']
+    else:
+        cmd=jvm_flags+['-jar',str(sim_jar)]
+    proc=launch(device['deviceCode'],cmd,environment)
+    wait_health(device['accessEndpoint']+'/device-api/v1/health?nonce=local-preparation',token,proc=proc,log_path=LOCAL/(device['deviceCode']+'.log'))
 
 def wait_auto_onboarding(api, code):
     """Do not rotate or launch a second process while the backend owns startup."""
@@ -170,7 +265,7 @@ def wait_auto_onboarding(api, code):
     while time.monotonic()<deadline:
         state=api('/devices/'+code).get('onboardingStatus','MANUAL')
         if state not in ('PENDING','STARTING','CONNECTING','BINDING'): return
-        time.sleep(1)
+        time.sleep(0.3)
     raise RuntimeError(code+' automatic onboarding did not finish; inspect device onboarding status')
 
 def configure():
@@ -251,34 +346,87 @@ def list_all_pages(api, path):
     return items
 
 def start_all_simulators():
+    t0=time.monotonic()
+    sim_jar=ROOT/'simulator/target/device-simulator-runtime.jar'
+    if sim_jar.is_file():
+        prepare_exploded_jar(sim_jar,'simulator')
     api=API()
     agents={a['deviceCode']:a['agentId'] for a in list_all_pages(api,'/device-agents')}
     values=secrets()
     fixtures={d['deviceCode']:d for d in load(FIXTURES/'devices.json')}
     devices=[d for d in list_all_pages(api,'/devices') if d.get('isSimulator') and d.get('deviceStatus')=='ACTIVE']
+    fixture_jobs=[]
+    pending_codes=[]
+    ready_count=0
+    total=len(devices)
     for d in devices:
         code=d['deviceCode']
         if code in fixtures and code in values:
-            start_simulator(fixtures[code],values[code],agents.get(code))
-            print(f'{code}: started (fixture)',flush=True)
+            fixture_jobs.append(code)
             continue
         if d.get('onlineStatus')=='ONLINE':
-            print(f'{code}: already online',flush=True)
+            ready_count+=1
+            print(f'[{ready_count}/{total}] {code}: already online',flush=True)
             continue
         try:
-            latest=api(f'/devices/{code}')
-            if latest.get('onlineStatus')=='ONLINE':
-                print(f'{code}: already online',flush=True)
-                continue
-            if latest.get('onboardingStatus') not in ('PENDING','STARTING','CONNECTING','BINDING'):
+            if d.get('onboardingStatus') not in ('PENDING','STARTING','CONNECTING','BINDING'):
                 try:
                     api(f'/devices/{code}/onboarding/retry','POST')
                 except RuntimeError as retry_ex:
-                    if 'HTTP 409' not in str(retry_ex): raise
-            wait_auto_onboarding(api,code)
-            print(f'{code}: started via backend onboarding',flush=True)
+                    if 'HTTP 409' not in str(retry_ex):
+                        api(f'/devices/{code}/device-token/rotate','POST')
+            pending_codes.append(code)
+        except urllib.error.URLError as conn_ex:
+            snippet=tail_log(LOCAL/'backend.log')
+            detail=f'\n--- backend.log tail ---\n{snippet}' if snippet else ''
+            raise RuntimeError(f'Backend (http://127.0.0.1:8080) stopped responding while starting {code}: {conn_ex}{detail}') from None
         except Exception as ex:
             print(f'{code}: start skipped/failed ({ex})',file=sys.stderr,flush=True)
+
+    if fixture_jobs:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futs={pool.submit(start_simulator,fixtures[c],values[c],agents.get(c)):c for c in fixture_jobs}
+            for fut in concurrent.futures.as_completed(futs):
+                code=futs[fut]
+                fut.result()
+                ready_count+=1
+                print(f'[{ready_count}/{total}] {code}: started (fixture)',flush=True)
+
+    if pending_codes:
+        remaining=set(pending_codes)
+        failed_codes=[]
+        deadline=time.monotonic()+180
+        while remaining and time.monotonic()<deadline:
+            try:
+                snapshot={d['deviceCode']:d for d in list_all_pages(api,'/devices')}
+            except urllib.error.URLError as conn_ex:
+                snippet=tail_log(LOCAL/'backend.log')
+                detail=f'\n--- backend.log tail ---\n{snippet}' if snippet else ''
+                raise RuntimeError(f'Backend (http://127.0.0.1:8080) disconnected while waiting for simulators: {conn_ex}{detail}') from None
+            finished=[]
+            for code in list(remaining):
+                info=snapshot.get(code,{})
+                ob_state=info.get('onboardingStatus','MANUAL')
+                online=info.get('onlineStatus')=='ONLINE'
+                if online and ob_state not in ('PENDING','STARTING','CONNECTING','BINDING'):
+                    finished.append((code,'READY',None))
+                elif ob_state=='FAILED':
+                    finished.append((code,'FAILED',info.get('onboardingMessage','onboarding failed')))
+            for code,outcome,msg in finished:
+                remaining.discard(code)
+                if outcome=='READY':
+                    ready_count+=1
+                    print(f'[{ready_count}/{total}] {code}: started via backend onboarding ({time.monotonic()-t0:.1f}s)',flush=True)
+                else:
+                    failed_codes.append(code)
+                    print(f'{code}: onboarding failed ({msg})',file=sys.stderr,flush=True)
+            if remaining:
+                time.sleep(0.4)
+        if remaining:
+            print(f'Warning: simulators still onboarding after timeout: {sorted(remaining)}',file=sys.stderr,flush=True)
+        if failed_codes and ready_count==0:
+            raise RuntimeError(f'All simulator onboardings failed ({len(failed_codes)} failed)')
+    print(f'Simulators ready: {ready_count}/{total} online in {time.monotonic()-t0:.1f}s',flush=True)
 
 def status():
     api=API(); devices=api('/devices?page=1&size=100'); agents=api('/device-agents?page=1&size=100')
@@ -326,17 +474,27 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('action',choices=['configure','backend','start','start-all','stop','status','fault','frontend','model-fixture']);parser.add_argument('device',nargs='?');parser.add_argument('mode',nargs='?');parser.add_argument('--provider',choices=['moonshot','fault'],default='moonshot');args=parser.parse_args()
     try:
         if args.action=='configure': configure()
-        elif args.action=='backend': start_backend(args.provider)
+        elif args.action=='backend':
+            with startup_lock(): start_backend(args.provider)
         elif args.action=='frontend': start_frontend()
         elif args.action=='model-fixture': launch('planning-fixture',[sys.executable,'-X','utf8',str(ROOT/'scripts/planning-fault-server.py')],env())
         elif args.action=='status': status()
         elif args.action=='stop': stop_services(args.device or '*')
         elif args.action=='fault': print(control(args.device,args.mode))
-        elif args.action=='start': start_all_simulators()
+        elif args.action=='start':
+            with startup_lock(): start_all_simulators()
         elif args.action=='start-all':
-            start_backend(args.provider)
-            start_all_simulators()
-            start_frontend()
-            print('All services ready: Frontend :5173 | Backend :8080 | Simulators')
+            with startup_lock():
+                total_t0=time.monotonic()
+                sim_jar=ROOT/'simulator/target/device-simulator-runtime.jar'
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as boot_pool:
+                    fe_fut=boot_pool.submit(start_frontend)
+                    sim_unpack_fut=boot_pool.submit(prepare_exploded_jar,sim_jar,'simulator') if sim_jar.is_file() else None
+                    be_fut=boot_pool.submit(start_backend,args.provider)
+                    be_fut.result()
+                    if sim_unpack_fut is not None: sim_unpack_fut.result()
+                    start_all_simulators()
+                    fe_fut.result()
+                print(f'All services ready in {time.monotonic()-total_t0:.1f}s: Frontend http://127.0.0.1:5173 | Backend http://127.0.0.1:8080 | All active simulators started',flush=True)
     except Exception as ex:
         print('Preparation stopped: '+str(ex),file=sys.stderr);sys.exit(1)

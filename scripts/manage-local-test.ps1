@@ -11,14 +11,24 @@ if (!(Test-Path -LiteralPath $tipPython)) { $tipPython=(Get-Command python).Sour
 $tipTool=Join-Path $PSScriptRoot 'local-test-environment.py'
 function Stop-TipOwnedService([string]$Name) {
     $tipRegistry=Join-Path $tipRoot '.local-test\processes.json'
-    if (!(Test-Path -LiteralPath $tipRegistry)) { return }
-    $tipEntries=Get-Content -LiteralPath $tipRegistry -Raw | ConvertFrom-Json
-    foreach ($tipEntry in $tipEntries.PSObject.Properties) {
-        if ($Name -ne '*' -and $tipEntry.Name -ne $Name) { continue }
-        $tipProcess=Get-CimInstance Win32_Process -Filter "ProcessId=$($tipEntry.Value.pid)"
-        if ($tipProcess -and $tipProcess.CommandLine -and $tipProcess.CommandLine.Contains($tipRoot)) {
-            Stop-Process -Id $tipProcess.ProcessId -Force
-            Write-Output "Stopped owned service: $($tipEntry.Name)"
+    if (Test-Path -LiteralPath $tipRegistry) {
+        $tipEntries=Get-Content -LiteralPath $tipRegistry -Raw | ConvertFrom-Json
+        foreach ($tipEntry in $tipEntries.PSObject.Properties) {
+            if ($Name -ne '*' -and $tipEntry.Name -ne $Name) { continue }
+            $tipProcess=Get-CimInstance Win32_Process -Filter "ProcessId=$($tipEntry.Value.pid)" -ErrorAction SilentlyContinue
+            if ($tipProcess -and $tipProcess.CommandLine -and $tipProcess.CommandLine.Contains($tipRoot)) {
+                Stop-Process -Id $tipProcess.ProcessId -Force -ErrorAction SilentlyContinue
+                Write-Output "Stopped owned service: $($tipEntry.Name)"
+            }
+        }
+    }
+    if ($Name -eq '*') {
+        $managedProcs=Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue
+        foreach ($proc in $managedProcs) {
+            if ($proc.CommandLine -and $proc.CommandLine.Contains($tipRoot)) {
+                Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+                Write-Output "Stopped workspace process: PID $($proc.ProcessId)"
+            }
         }
     }
 }
@@ -32,18 +42,8 @@ try {
         'DeviceFault' { & $tipPython -X utf8 $tipTool fault $Device $Mode }
         'Start' { & $tipPython -X utf8 $tipTool backend; if ($LASTEXITCODE -eq 0) { & $tipPython -X utf8 $tipTool start } }
         'StartAll' {
-            & $tipPython -X utf8 $tipTool backend
+            & $tipPython -X utf8 $tipTool start-all
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $tipPython -X utf8 $tipTool start
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $frontendListening = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyContinue
-            if (-not $frontendListening) {
-                & $tipPython -X utf8 $tipTool frontend
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            } else {
-                Write-Output 'Frontend already listening on http://127.0.0.1:5173'
-            }
-            Write-Output 'All services ready: Frontend http://127.0.0.1:5173 | Backend http://127.0.0.1:8080 | All active simulators started'
         }
         'UseKimi' { Stop-TipOwnedService 'backend'; & $tipPython -X utf8 $tipTool backend --provider moonshot }
         'UseFaultModel' { Stop-TipOwnedService 'backend'; & $tipPython -X utf8 $tipTool backend --provider fault }

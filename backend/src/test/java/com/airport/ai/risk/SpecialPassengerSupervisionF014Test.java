@@ -169,15 +169,15 @@ class SpecialPassengerSupervisionF014Test {
     @Test
     @DisplayName("R05: 跨区域连续服务(RULE_CROSS_ZONE)与资源冲突临界(RULE_RESOURCE_CRITICAL)命中判定")
     void r05_crossZoneAndResourceCriticalRules() {
-        // 跨区域：移动服务机器人步骤涉及2个不同区域 -> HIGH
+        // 跨区域移动服务机器人步骤不再触发 RULE_CROSS_ZONE 高风险 -> LOW
         String crossZoneSteps = "["
                 + "{\"stepSeq\":1,\"capabilityType\":\"CAP_NAVIGATION\",\"inputParams\":{\"targetLocation\":\"F2_GATE_01\",\"targetZone\":\"ZONE_A\"}},"
                 + "{\"stepSeq\":2,\"capabilityType\":\"CAP_NAVIGATION\",\"inputParams\":{\"targetLocation\":\"F2_GATE_20\",\"targetZone\":\"ZONE_B\"}}"
                 + "]";
         PlanVersion pCross = validatedPlan(crossZoneSteps, "0.95");
         RiskAssessmentResult rCross = service.assess(pCross, "GENERAL_GUIDANCE", LocalDateTime.now(), false, 3);
-        assertEquals("HIGH", rCross.getRiskLevel());
-        assertEquals("RULE_CROSS_ZONE", rCross.getRiskReasonCode());
+        assertEquals("LOW", rCross.getRiskLevel());
+        assertNull(rCross.getRiskReasonCode());
 
         // 同一区域内的多步 -> 不命中跨区域
         String singleZoneSteps = "["

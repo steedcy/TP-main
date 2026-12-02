@@ -57,6 +57,8 @@ public class TaskService {
     private final com.airport.ai.device.DeviceMapper deviceMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TerminalMapMapper terminalMapMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TaskExecutionOrchestrator taskExecutionOrchestrator;
 
     @Autowired
     public TaskService(TaskMapper taskMapper,
@@ -255,18 +257,21 @@ public class TaskService {
             throw new BusinessException(ErrorCode.TASK_STATUS_NOT_ALLOWED, "任务已离开待规划状态，不可补充信息");
         }
 
+        List<String> pendingQuestions = fromJsonQuestions(task.getMissingInfoQuestions());
         boolean specialPassenger = "SPECIAL_PASSENGER_SERVICE".equals(task.getTaskFamily());
-        if (!specialPassenger) {
-            SceneParamsPrivacyGuard.reject(request.getAnswers());
-        }
-        if (specialPassenger && request.getAnswers() != null) {
-            for (String key : request.getAnswers().keySet()) {
-                if (SceneParamsPrivacyGuard.isIdentityKey(key)) {
-                    throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR, "特殊旅客服务不得直接以旅客身份字段提交回答: " + key);
+        if (request.getAnswers() != null) {
+            for (Map.Entry<String, String> entry : request.getAnswers().entrySet()) {
+                String key = entry.getKey();
+                boolean knownQuestion = pendingQuestions.contains(key);
+                if (!knownQuestion && SceneParamsPrivacyGuard.isIdentityKey(key)) {
+                    throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR,
+                            (specialPassenger ? "特殊旅客服务不得直接以旅客身份字段提交回答: " : "场景参数不得包含旅客身份信息字段: ") + key);
+                }
+                if (!specialPassenger) {
+                    SceneParamsPrivacyGuard.reject(entry.getValue());
                 }
             }
         }
-        List<String> pendingQuestions = fromJsonQuestions(task.getMissingInfoQuestions());
         if (specialPassenger && pendingQuestions.stream().anyMatch(SceneParamsPrivacyGuard::asksForIdentity)) {
             throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR,
                     "特殊旅客服务不得请求或接收旅客真实身份信息，请刷新任务问题后重试");
@@ -414,6 +419,9 @@ public class TaskService {
                 task.setUpdatedAt(LocalDateTime.now());
                 taskMapper.update(task);
                 taskEventService.append(taskId, "TASK_FAILED", "OPERATOR", "MANUAL_MARK_FAILED", task.getFailureReason());
+                if (taskPlanningOrchestrator != null && taskExecutionOrchestrator != null) {
+                    taskExecutionOrchestrator.returnMobileRobotsForTask(taskId);
+                }
             }
             default -> throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR, "未知的人工处理动作: " + action);
         }
@@ -448,6 +456,9 @@ public class TaskService {
         task.setManualTerminateReason(cleanReason);
         task.setUpdatedAt(LocalDateTime.now());
         taskMapper.update(task);
+        if (taskExecutionOrchestrator != null) {
+            taskExecutionOrchestrator.returnMobileRobotsForTask(taskId);
+        }
 
         String timelineSummary = "运行操作员" + operator.getUsername() + "在计划生成前取消任务: " + cleanReason;
         Map<String, Object> cancelDetail = new LinkedHashMap<>();
@@ -588,6 +599,9 @@ public class TaskService {
         task.setManualTerminateReason(cleanReason);
         task.setUpdatedAt(LocalDateTime.now());
         taskMapper.update(task);
+        if (taskExecutionOrchestrator != null) {
+            taskExecutionOrchestrator.returnMobileRobotsForTask(taskId);
+        }
 
         String deviceSummaryStr;
         try {
@@ -690,20 +704,27 @@ public class TaskService {
         task.setGoalParsingResult(toJson(SceneParamsPrivacyGuard.sanitize(parsingResult)));
 
         if (task.getTaskFamily() == null || task.getTaskFamily().isBlank()) {
-            task.setTaskFamily(response.getInferredTaskFamily());
+            String inferredFamily = response.getInferredTaskFamily();
+            if ((inferredFamily == null || inferredFamily.isBlank())
+                    && taskDefinitionService != null && taskDefinitionService.isEnabledFamily("GENERAL_SERVICE")) {
+                inferredFamily = "GENERAL_SERVICE";
+            }
+            task.setTaskFamily(inferredFamily);
         }
+
+        Map<String, Object> effectiveScene = mergeExtractedSceneParams(task, sceneParams, response);
 
         // 必要信息由系统按任务族核对，不直接采信模型的追问清单（DEF-S3-003/004/005）：
         // 已提供的必要信息不再追问，缺失时只问缺的那几项，不问身份、设备、路线等系统自己决定的内容。
         RequiredInfoGuard.Verdict verdict = null;
         if ("FLIGHT_CHANGE_RESPONSE".equals(task.getTaskFamily())) {
-            FlightChangeRequiredInfoGuard.Verdict fv = FlightChangeRequiredInfoGuard.check(sceneParams);
+            FlightChangeRequiredInfoGuard.Verdict fv = FlightChangeRequiredInfoGuard.check(effectiveScene);
             verdict = new RequiredInfoGuard.Verdict(fv.complete(), fv.questions(), fv.missing());
         } else {
             verdict = RequiredInfoGuard.check(
                     RequiredInfoGuard.requirementsFor(task.getTaskFamily(),
                             taskDefinitionService.findByCode(task.getTaskFamily()).orElse(null)),
-                    sceneParams, parsingResult);
+                    effectiveScene, parsingResult);
         }
         boolean infoComplete = response.isInfoComplete();
         List<String> questions = response.getMissingInfoQuestions();
@@ -745,6 +766,80 @@ public class TaskService {
         }
     }
 
+    /** 将目标理解模型从自然语言/补充回答中抽取的 sceneParams 自动合并到任务场景参数中（不覆盖已有非空字段）。 */
+    private Map<String, Object> mergeExtractedSceneParams(Task task, Map<String, Object> baseSceneParams,
+                                                              GoalUnderstandingResponse response) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (baseSceneParams != null) {
+            merged.putAll(baseSceneParams);
+        } else {
+            merged.putAll(fromJsonMap(task.getSceneParams()));
+        }
+        Map<String, Object> extracted = response == null ? null : response.getExtractedSceneParams();
+        if (extracted == null || extracted.isEmpty()) {
+            return merged;
+        }
+        Map<String, Object> sanitized = SceneParamsPrivacyGuard.sanitize(extracted);
+        if (sanitized == null || sanitized.isEmpty()) {
+            return merged;
+        }
+        Set<String> locationKeys = Set.of("origin", "destination", "targetLocation", "baggageLocation",
+                "targetCounter", "originalGate", "newGate");
+        boolean changed = false;
+        for (Map.Entry<String, Object> entry : sanitized.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (key == null || key.isBlank() || SceneParamsPrivacyGuard.isIdentityKey(key) || isBlankParamValue(value)) {
+                continue;
+            }
+            if (!isBlankParamValue(merged.get(key))) {
+                continue;
+            }
+            Object normalized = value;
+            if (locationKeys.contains(key) && value instanceof String text) {
+                normalized = TerminalLocationNormalizer.normalize(text);
+            } else if ("FLIGHT_CHANGE_RESPONSE".equals(task.getTaskFamily()) && "changeType".equals(key)) {
+                normalized = FlightChangeRequiredInfoGuard.normalizeChangeType(value);
+            } else if ("FLIGHT_CHANGE_RESPONSE".equals(task.getTaskFamily())
+                    && "changeDescription".equals(key) && value instanceof String text && text.length() > 200) {
+                normalized = text.substring(0, 200);
+            }
+            merged.put(key, normalized);
+            changed = true;
+        }
+        if ("FLIGHT_CHANGE_RESPONSE".equals(task.getTaskFamily())) {
+            if (!isBlankParamValue(merged.get("newGate")) && isBlankParamValue(merged.get("targetLocation"))) {
+                merged.put("targetLocation", merged.get("newGate"));
+                changed = true;
+            }
+            if (!isBlankParamValue(merged.get("changeType")) && isBlankParamValue(merged.get("updateType"))) {
+                merged.put("updateType", merged.get("changeType"));
+                changed = true;
+            }
+            if (!isBlankParamValue(merged.get("changeDescription")) && isBlankParamValue(merged.get("updateContent"))) {
+                merged.put("updateContent", merged.get("changeDescription"));
+                changed = true;
+            }
+        } else if ("OVERSIZE_BAGGAGE_HANDLING".equals(task.getTaskFamily())) {
+            if (isBlankParamValue(merged.get("baggageId"))) {
+                merged.put("baggageId", "BAG-" + System.currentTimeMillis() % 1000000);
+                changed = true;
+            }
+            if (isBlankParamValue(merged.get("targetCounter"))) {
+                merged.put("targetCounter", merged.getOrDefault("targetLocation", "CHECKIN_WEST"));
+                changed = true;
+            }
+        }
+        if (changed) {
+            task.setSceneParams(toJson(SceneParamsPrivacyGuard.sanitize(merged)));
+        }
+        return merged;
+    }
+
+    private static boolean isBlankParamValue(Object value) {
+        return value == null || (value instanceof String s && s.isBlank());
+    }
+
     /**
      * 目标理解异常的统一安全收口（DEF-S3-130）：
      * 先记录原目标与异常原因，再经过已校验基线闸门；无可用基线时由闸门转 PENDING_MANUAL。
@@ -777,44 +872,73 @@ public class TaskService {
 
         if (task.getTaskFamily() == null || task.getTaskFamily().isBlank()) {
             String inferred = inferFamilyFromGoalKeywords(goal);
+            if (inferred == null && taskDefinitionService != null && taskDefinitionService.isEnabledFamily("GENERAL_SERVICE")) {
+                inferred = "GENERAL_SERVICE";
+            }
             if (inferred != null && (taskDefinitionService == null || taskDefinitionService.isEnabledFamily(inferred))) {
                 task.setTaskFamily(inferred);
                 updated = true;
             }
         }
 
-        if ((task.getGoalParsingResult() == null || task.getGoalParsingResult().isBlank()) && terminalMapMapper != null) {
+        if ((task.getGoalParsingResult() == null || task.getGoalParsingResult().isBlank())) {
             try {
-                List<Map<String, Object>> pois = terminalMapMapper.findAllPois();
-                if (pois != null && !pois.isEmpty()) {
-                    record Mention(int pos, String poiCode) {}
-                    List<Mention> mentions = new ArrayList<>();
-                    java.util.Set<String> seenCodes = new java.util.HashSet<>();
-                    for (Map<String, Object> poi : pois) {
-                        String code = poi.get("poiCode") == null ? null : String.valueOf(poi.get("poiCode")).trim();
-                        String name = poi.get("poiName") == null ? null : String.valueOf(poi.get("poiName")).trim();
-                        if (code == null || code.isEmpty()) continue;
-                        int idx = goal.indexOf(code);
-                        if (idx < 0 && name != null && name.length() >= 2 && !Set.of("商店", "餐饮", "饮用水", "洗手间", "电梯", "楼梯").contains(name)) {
-                            idx = goal.indexOf(name);
-                        }
-                        if (idx >= 0 && seenCodes.add(code)) {
-                            mentions.add(new Mention(idx, code));
+                List<String> selectedCodes = new ArrayList<>();
+                Map<String, Object> existingScene = fromJsonMap(task.getSceneParams());
+                if (existingScene != null && existingScene.get("selectedPois") instanceof List<?> rawSelected) {
+                    for (Object item : rawSelected) {
+                        if (item instanceof Map<?, ?> m && m.get("poiCode") != null) {
+                            String code = String.valueOf(m.get("poiCode")).trim();
+                            if (!code.isEmpty() && !selectedCodes.contains(code)) {
+                                selectedCodes.add(code);
+                            }
                         }
                     }
-                    mentions.sort(java.util.Comparator.comparingInt(Mention::pos));
-                    if (!mentions.isEmpty()) {
-                        Map<String, Object> fallbackParsed = new LinkedHashMap<>();
-                        fallbackParsed.put("originalGoal", goal);
-                        if (mentions.size() >= 2) {
-                            fallbackParsed.put("origin", mentions.get(0).poiCode());
-                            fallbackParsed.put("destination", mentions.get(mentions.size() - 1).poiCode());
-                        } else {
-                            fallbackParsed.put("origin", null);
-                            fallbackParsed.put("destination", mentions.get(0).poiCode());
+                }
+                if (!selectedCodes.isEmpty()) {
+                    Map<String, Object> fallbackParsed = new LinkedHashMap<>();
+                    fallbackParsed.put("originalGoal", goal);
+                    if (selectedCodes.size() >= 2) {
+                        fallbackParsed.put("origin", selectedCodes.get(0));
+                        fallbackParsed.put("destination", selectedCodes.get(selectedCodes.size() - 1));
+                    } else {
+                        fallbackParsed.put("origin", null);
+                        fallbackParsed.put("destination", selectedCodes.get(0));
+                    }
+                    task.setGoalParsingResult(toJson(fallbackParsed));
+                    updated = true;
+                } else if (terminalMapMapper != null) {
+                    List<Map<String, Object>> pois = terminalMapMapper.findAllPois();
+                    if (pois != null && !pois.isEmpty()) {
+                        record Mention(int pos, String poiCode) {}
+                        List<Mention> mentions = new ArrayList<>();
+                        java.util.Set<String> seenCodes = new java.util.HashSet<>();
+                        for (Map<String, Object> poi : pois) {
+                            String code = poi.get("poiCode") == null ? null : String.valueOf(poi.get("poiCode")).trim();
+                            String name = poi.get("poiName") == null ? null : String.valueOf(poi.get("poiName")).trim();
+                            if (code == null || code.isEmpty()) continue;
+                            int idx = goal.indexOf(code);
+                            if (idx < 0 && name != null && name.length() >= 2 && !Set.of("商店", "餐饮", "饮用水", "洗手间", "电梯", "楼梯").contains(name)) {
+                                idx = goal.indexOf(name);
+                            }
+                            if (idx >= 0 && seenCodes.add(code)) {
+                                mentions.add(new Mention(idx, code));
+                            }
                         }
-                        task.setGoalParsingResult(toJson(fallbackParsed));
-                        updated = true;
+                        mentions.sort(java.util.Comparator.comparingInt(Mention::pos));
+                        if (!mentions.isEmpty()) {
+                            Map<String, Object> fallbackParsed = new LinkedHashMap<>();
+                            fallbackParsed.put("originalGoal", goal);
+                            if (mentions.size() >= 2) {
+                                fallbackParsed.put("origin", mentions.get(0).poiCode());
+                                fallbackParsed.put("destination", mentions.get(mentions.size() - 1).poiCode());
+                            } else {
+                                fallbackParsed.put("origin", null);
+                                fallbackParsed.put("destination", mentions.get(0).poiCode());
+                            }
+                            task.setGoalParsingResult(toJson(fallbackParsed));
+                            updated = true;
+                        }
                     }
                 }
             } catch (Exception ignored) {}

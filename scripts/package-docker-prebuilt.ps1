@@ -71,6 +71,9 @@ Copy-Item (Join-Path $Root "docker-compose.yml") $Staging
 Copy-Item (Join-Path $Root ".dockerignore") $Staging
 Copy-Item (Join-Path $Root "docker\*") (Join-Path $Staging "docker\") -Recurse
 Copy-Item (Join-Path $Root "scripts\*") (Join-Path $Staging "scripts\") -Recurse
+Get-ChildItem (Join-Path $Staging "scripts") -Recurse -Force | Where-Object {
+    $_.Name -eq "__pycache__" -or $_.Extension -eq ".pyc" -or $_.Name -like "*副本*"
+} | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root "docs\*.md") (Join-Path $Staging "docs\")
 
 # 确保 Linux .sh 脚本全部为 LF 换行符
