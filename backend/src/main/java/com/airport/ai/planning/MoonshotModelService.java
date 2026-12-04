@@ -52,7 +52,8 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             infoComplete=false 且目标有关时，missingInfoQuestions 必须列出缺失信息。
             不涉及起点或目的地的任务可返回 null，不得将不存在的字段编造成场景事实。
             若输入提供 terminalPois（当前候机楼地图标准点位清单），origin 与 destination 应优先映射为对应的标准 poiCode（如 ENTRANCE_02、SERVICE_DESK、GATE_04、MEASURE_WEST、CHECKIN_WEST 等）。
-            严禁原样回显或返回 enabledTaskDefinitions、terminalPois 数组；顶层输出必须是包含 resultCode 字段的单个 JSON 对象（以 { 开头、} 结尾）。
+            严禁原样回显或返回 enabledTaskDefinitions、terminalPois 数组；必须严格按以下顶层 JSON 对象结构输出（以 { 开头、} 结尾，禁止外层使用数组 []）：
+            {"resultCode":"0","errorMessage":null,"origin":null,"destination":null,"constraints":[],"completionCondition":"...","infoComplete":true,"missingInfoQuestions":[],"unrelatedToAnyFamily":false,"inferredTaskFamily":"GENERAL_SERVICE","extractedSceneParams":{}}
             """;
 
     static final String PLAN_PROMPT = """
@@ -86,6 +87,8 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             confidence 是对候选计划的自评，不构成验收结果；缺乏证据时保持保守。
             candidateDiverse 只有在确有候选差异依据时为true，缺少依据为false。
             失败时 planSteps=[]；成功时必须至少有一步。
+            严禁直接输出 planSteps 数组 [...]；必须严格按以下顶层 JSON 对象结构输出（以 { 开头、} 结尾）：
+            {"resultCode":"0","errorMessage":null,"planSteps":[{"stepSeq":1,"stepGoal":"...","capabilityType":"...","inputParams":{},"precondition":"...","completionCondition":"...","failureHandling":"...","stepTimeout":120}],"planRationale":"...","confidence":0.9,"candidateDiverse":false}
             """;
 
     private final PlanningChatClient client;
