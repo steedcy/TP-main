@@ -106,6 +106,14 @@ public class ClaudeChatClient implements PlanningChatClient {
         return base.contains("anthropic.com");
     }
 
+    private static boolean isDashScopeEndpoint(URI endpoint) {
+        if (endpoint == null || endpoint.getHost() == null) return false;
+        String host = endpoint.getHost().toLowerCase();
+        return host.contains("qianwenaiapi.com")
+                || host.contains("dashscope")
+                || host.contains("maas.aliyuncs.com");
+    }
+
     public String baseUrl() { return configuredBaseUrl; }
     public String apiKey() { return apiKey; }
     public String model() { return model; }
@@ -154,6 +162,9 @@ public class ClaudeChatClient implements PlanningChatClient {
                         Map.of("role", "system", "content", instruction + JSON_ONLY_SUFFIX),
                         Map.of("role", "user", "content", userContent)));
                 body.put("response_format", Map.of("type", "json_object"));
+                if (isDashScopeEndpoint(currentEndpoint)) {
+                    body.put("enable_thinking", false);
+                }
                 reqBuilder.header("Authorization", "Bearer " + currentApiKey);
             }
 
@@ -186,17 +197,17 @@ public class ClaudeChatClient implements PlanningChatClient {
             throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "第二模型调用已中断");
-            throw new MoonshotChatClient.CallFailure("1003", "第二模型调用已中断");
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "模型[" + currentModel + "]调用已中断");
+            throw new MoonshotChatClient.CallFailure("1003", "模型[" + currentModel + "]调用已中断");
         } catch (java.net.http.HttpTimeoutException ex) {
-            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "第二模型调用超时");
-            throw MoonshotChatClient.CallFailure.unavailable("1003", "第二模型调用超时");
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "模型[" + currentModel + "]调用超时");
+            throw MoonshotChatClient.CallFailure.unavailable("1003", "模型[" + currentModel + "]调用超时");
         } catch (JsonProcessingException ex) {
-            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1002", "第二模型返回内容不是有效 JSON");
-            throw new MoonshotChatClient.CallFailure("1002", "第二模型返回内容不是有效 JSON");
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1002", "模型[" + currentModel + "]返回内容不是有效 JSON");
+            throw new MoonshotChatClient.CallFailure("1002", "模型[" + currentModel + "]返回内容不是有效 JSON");
         } catch (IOException ex) {
-            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "第二模型网络连接异常");
-            throw MoonshotChatClient.CallFailure.unavailable("1003", "第二模型网络连接异常");
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "模型[" + currentModel + "]网络连接异常");
+            throw MoonshotChatClient.CallFailure.unavailable("1003", "模型[" + currentModel + "]网络连接异常");
         }
     }
 
