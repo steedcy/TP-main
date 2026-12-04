@@ -52,6 +52,7 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             infoComplete=false 且目标有关时，missingInfoQuestions 必须列出缺失信息。
             不涉及起点或目的地的任务可返回 null，不得将不存在的字段编造成场景事实。
             若输入提供 terminalPois（当前候机楼地图标准点位清单），origin 与 destination 应优先映射为对应的标准 poiCode（如 ENTRANCE_02、SERVICE_DESK、GATE_04、MEASURE_WEST、CHECKIN_WEST 等）。
+            严禁原样回显或返回 enabledTaskDefinitions、terminalPois 数组；顶层输出必须是包含 resultCode 字段的单个 JSON 对象（以 { 开头、} 结尾）。
             """;
 
     static final String PLAN_PROMPT = """

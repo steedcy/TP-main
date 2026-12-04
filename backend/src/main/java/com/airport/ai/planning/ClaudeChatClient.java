@@ -164,6 +164,9 @@ public class ClaudeChatClient implements PlanningChatClient {
                 body.put("response_format", Map.of("type", "json_object"));
                 if (isDashScopeEndpoint(currentEndpoint)) {
                     body.put("enable_thinking", false);
+                    if (!currentModel.toLowerCase().startsWith("kimi")) {
+                        body.put("temperature", 0.1);
+                    }
                 }
                 reqBuilder.header("Authorization", "Bearer " + currentApiKey);
             }
