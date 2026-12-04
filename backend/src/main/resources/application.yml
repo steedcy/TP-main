@@ -80,14 +80,18 @@ app:
     endpoint: ${PLANNING_MODEL_ENDPOINT:}
     api-key: ${PLANNING_MODEL_API_KEY:}
     timeout-ms: 60000
+    qwen:
+      base-url: ${DASHSCOPE_BASE_URL:https://maas.qianwenaiapi.com/compatible-mode/v1}
+      api-key: ${DASHSCOPE_API_KEY:}
+      max-tokens: ${DASHSCOPE_MAX_TOKENS:4096}
     moonshot:
-      base-url: ${MOONSHOT_BASE_URL:https://api.moonshot.cn/v1}
-      api-key: ${MOONSHOT_API_KEY:}
-      model: ${MOONSHOT_MODEL:kimi-k2.6}
+      base-url: ${MOONSHOT_BASE_URL:${DASHSCOPE_BASE_URL:https://maas.qianwenaiapi.com/compatible-mode/v1}}
+      api-key: ${MOONSHOT_API_KEY:${DASHSCOPE_API_KEY:}}
+      model: ${MOONSHOT_MODEL:qwen4-max}
       max-tokens: ${MOONSHOT_MAX_TOKENS:4096}
     fallback:
-      enabled: ${PLANNING_FALLBACK_ENABLED:false}
-      active-mode: ${PLANNING_ACTIVE_MODE:SECONDARY_ONLY}
+      enabled: ${PLANNING_FALLBACK_ENABLED:true}
+      active-mode: ${PLANNING_ACTIVE_MODE:AUTO_FAILOVER}
       base-url: ${FALLBACK_MODEL_BASE_URL:${CLAUDE_BASE_URL:https://ai.axuremart.com/v1}}
       api-key: ${FALLBACK_MODEL_API_KEY:${CLAUDE_API_KEY:}}
       model: ${FALLBACK_MODEL_NAME:${CLAUDE_MODEL:gpt-6.1-sol}}

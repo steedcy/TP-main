@@ -22,8 +22,8 @@ class PlanningProviderConfigurationTest {
             assertThat(context).hasSingleBean(PlanningModelService.class).hasSingleBean(GoalUnderstandingService.class);
             assertThat(context.getBean(PlanningModelService.class)).isInstanceOf(MoonshotModelService.class);
             assertThat(context.getBean(PlanningChatClient.class)).isInstanceOf(FailoverChatClient.class);
-            assertThat(context.getBean(FailoverChatClient.class).isFallbackEnabled()).isFalse();
-            assertThat(context.getBean(FailoverChatClient.class).activeMode()).isEqualTo(FailoverChatClient.MODE_SECONDARY_ONLY);
+            assertThat(context.getBean(FailoverChatClient.class).isFallbackEnabled()).isTrue();
+            assertThat(context.getBean(FailoverChatClient.class).activeMode()).isEqualTo(FailoverChatClient.MODE_AUTO_FAILOVER);
             assertThat(context).doesNotHaveBean(ExternalPlanningModelServiceImpl.class);
         });
     }

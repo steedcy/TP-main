@@ -83,7 +83,7 @@ def env():
             k,v=line.split('=',1); k=k.strip(); v=v.strip().strip('"').strip("'")
             if k and not result.get(k): result[k]=v
     if IS_WINDOWS:
-        for name in ['MOONSHOT_API_KEY','MOONSHOT_MODEL','MOONSHOT_BASE_URL','PLANNING_MODEL_PROVIDER','DEVICE_CREDENTIAL_ENCRYPTION_KEY','DB_HOST','DB_PORT','DB_NAME','DB_USERNAME','DB_PASSWORD','REDIS_HOST','REDIS_PORT','REDIS_PASSWORD']:
+        for name in ['DASHSCOPE_API_KEY','DASHSCOPE_BASE_URL','FALLBACK_MODEL_API_KEY','FALLBACK_MODEL_BASE_URL','FALLBACK_MODEL_NAME','PLANNING_ACTIVE_MODE','PLANNING_FALLBACK_ENABLED','MOONSHOT_API_KEY','MOONSHOT_MODEL','MOONSHOT_BASE_URL','PLANNING_MODEL_PROVIDER','DEVICE_CREDENTIAL_ENCRYPTION_KEY','DB_HOST','DB_PORT','DB_NAME','DB_USERNAME','DB_PASSWORD','REDIS_HOST','REDIS_PORT','REDIS_PASSWORD']:
             if result.get(name): continue
             for root,path in [(winreg.HKEY_CURRENT_USER,'Environment'),(winreg.HKEY_LOCAL_MACHINE,r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment')]:
                 try:

@@ -1,32 +1,35 @@
 <template>
   <div>
-    <a-card title="规划模型 API 配置与手动切换" :loading="loading">
+    <a-card title="规划模型 API 配置与顺位路由" :loading="loading">
+      <a-alert
+        v-if="!canEdit"
+        type="warning"
+        show-icon
+        style="margin-bottom: 16px"
+        message="只读查看模式"
+        description="当前角色仅具备查看规划模型配置与查询模型调用明细的权限；修改模型配置、API Key 或调整调用顺位仅配置管理员（CONFIG_ADMIN）可操作。"
+        data-testid="readonly-banner"
+      />
       <a-alert
         type="info"
         show-icon
         style="margin-bottom: 16px"
-        message="主备任务规划模型路由与切换说明"
-        description="支持「主备自动切换」「强制仅用第一模型」「强制仅用第二模型」三种模式。默认配置为「强制仅使用第二模型（gpt-6.1-sol）」。自动切换模式下默认使用第一模型（Kimi），仅当第一模型不可用（密钥未配置、连接超时、网络异常或 HTTP 非 200）时自动切换调用第二模型（gpt-6.1-sol）；内容不合规（1002）不切换。也可在下方手动指定当前使用的模型，保存后立即生效。"
+        message="多模型独立密钥与顺位故障切换说明"
+        description="支持配置任意多个规划模型条目，每个模型均可独立设置 API 基础地址、模型名称与 API Key。系统默认按下方列表顺位从第 1 顺位起依次尝试调用，仅当模型不可用（未配密钥、超时、网络异常或 HTTP 非 200）时自动切换下一顺位；协议/内容不合规（1002）不切换。"
       />
 
       <a-card type="inner" title="当前生效状态与最近一次调用监控" style="margin-bottom: 16px">
         <a-descriptions bordered :column="{ xs: 1, sm: 2 }" size="small">
-          <a-descriptions-item label="当前生效调用模式">
-            <a-tag :color="activeModeColor" data-testid="current-active-mode">
-              {{ activeModeLabel }}
-            </a-tag>
-          </a-descriptions-item>
-          <a-descriptions-item label="当前首选调用模型">
+          <a-descriptions-item label="当前顺位策略" :span="2">
             <a-tag color="blue" data-testid="current-preferred-model">
               {{ currentPreferredModelText }}
             </a-tag>
           </a-descriptions-item>
           <a-descriptions-item label="最近一次实际命中模型">
-            <template v-if="config.lastUsedSlot === 'PRIMARY'">
-              <a-tag color="cyan" data-testid="last-used-model">第一模型：{{ config.lastUsedModel }}</a-tag>
-            </template>
-            <template v-else-if="config.lastUsedSlot === 'SECONDARY'">
-              <a-tag color="purple" data-testid="last-used-model">第二模型：{{ config.lastUsedModel }}</a-tag>
+            <template v-if="config.lastUsedSlot && config.lastUsedSlot !== 'NONE'">
+              <a-tag :color="providerColor(config.lastUsedSlot)" data-testid="last-used-model">
+                {{ providerLabel(config.lastUsedSlot) }}：{{ config.lastUsedModel || '—' }}
+              </a-tag>
             </template>
             <template v-else>
               <a-tag data-testid="last-used-model">尚无调用记录</a-tag>
@@ -41,129 +44,136 @@
         </a-descriptions>
       </a-card>
 
-      <a-form :model="form" layout="vertical" @finish="handleSave">
-        <a-card type="inner" title="手动切换调用模式" style="margin-bottom: 16px">
-          <a-form-item label="选择当前规划模型调用模式" name="activeMode" style="margin-bottom: 0">
-            <a-radio-group v-model:value="form.activeMode" button-style="solid" data-testid="active-mode-group">
-              <a-radio-button value="AUTO_FAILOVER">
-                主备自动切换（推荐：优先第一模型 Kimi，不可用时自动切第二模型）
-              </a-radio-button>
-              <a-radio-button value="PRIMARY_ONLY">
-                仅使用第一模型（强制 Kimi）
-              </a-radio-button>
-              <a-radio-button value="SECONDARY_ONLY">
-                仅使用第二模型（强制直连 gpt-6.1-sol）
-              </a-radio-button>
-            </a-radio-group>
-          </a-form-item>
-        </a-card>
+      <a-card type="inner" title="规划模型优先级列表（由高到低）" style="margin-bottom: 16px">
+        <template #extra>
+          <a-space>
+            <a-button v-if="canEdit" type="dashed" @click="openAddModal" data-testid="add-model-btn">
+              + 新增模型
+            </a-button>
+            <a-button @click="loadConfig" :disabled="saving">刷新状态</a-button>
+          </a-space>
+        </template>
 
-        <a-row :gutter="24">
-          <a-col :xs="24" :lg="12">
-            <a-card type="inner" title="第一模型（主模型：Kimi / Moonshot）">
-              <a-descriptions bordered :column="1" size="small" style="margin-bottom: 16px">
-                <a-descriptions-item label="当前密钥状态">
-                  <a-tag :color="config.moonshotKeyConfigured ? 'green' : 'default'" data-testid="moonshot-key-status">
-                    {{ config.moonshotKeyConfigured ? `已配置（${config.moonshotApiKeyMasked}）` : '未配置' }}
-                  </a-tag>
-                </a-descriptions-item>
-              </a-descriptions>
+        <a-table
+          :dataSource="form.models"
+          :columns="modelColumns"
+          :pagination="false"
+          rowKey="id"
+          size="small"
+          data-testid="models-table"
+        >
+          <template #bodyCell="{ column, record, index }">
+            <template v-if="column.key === 'priority'">
+              <a-tag :color="index === 0 ? 'green' : 'blue'">第 {{ index + 1 }} 顺位</a-tag>
+            </template>
+            <template v-else-if="column.key === 'displayName'">
+              <b>{{ record.displayName || record.model }}</b>
+            </template>
+            <template v-else-if="column.dataIndex === 'model'">
+              <code>{{ record.model }}</code>
+            </template>
+            <template v-else-if="column.dataIndex === 'baseUrl'">
+              <span style="word-break: break-all">{{ record.baseUrl }}</span>
+            </template>
+            <template v-else-if="column.key === 'apiKey'">
+              <a-tag v-if="record.clearApiKey" color="orange">待保存清除</a-tag>
+              <a-tag v-else-if="record.apiKey" color="cyan">待保存新密钥</a-tag>
+              <a-tag v-else-if="record.apiKeyConfigured" color="green">
+                已配置（{{ record.apiKeyMasked }}）
+              </a-tag>
+              <a-tag v-else color="default">未配置</a-tag>
+            </template>
+            <template v-else-if="column.key === 'enabled'">
+              <a-switch
+                v-if="canEdit"
+                v-model:checked="record.enabled"
+                checked-children="启用"
+                un-checked-children="停用"
+                size="small"
+              />
+              <a-tag v-else :color="record.enabled ? 'green' : 'default'">
+                {{ record.enabled ? '已启用' : '已停用' }}
+              </a-tag>
+            </template>
+            <template v-else-if="column.key === 'actions'">
+              <a-space size="small">
+                <a-button size="small" :disabled="index === 0" @click="moveModel(index, -1)">上移</a-button>
+                <a-button size="small" :disabled="index === form.models.length - 1" @click="moveModel(index, 1)">下移</a-button>
+                <a-button size="small" type="link" @click="openEditModal(record, index)">编辑</a-button>
+                <a-popconfirm
+                  title="确定删除该模型条目吗？（点击下方“保存配置并应用”后生效）"
+                  ok-text="删除"
+                  cancel-text="取消"
+                  :disabled="form.models.length <= 1"
+                  @confirm="removeModel(index)"
+                >
+                  <a-button size="small" type="link" danger :disabled="form.models.length <= 1">删除</a-button>
+                </a-popconfirm>
+              </a-space>
+            </template>
+          </template>
+        </a-table>
 
-              <a-form-item label="API 基础地址（HTTPS）" name="moonshotBaseUrl">
-                <a-input
-                  v-model:value="form.moonshotBaseUrl"
-                  placeholder="https://api.moonshot.cn/v1"
-                  data-testid="moonshot-base-url"
-                />
-              </a-form-item>
-
-              <a-form-item label="模型名称" name="moonshotModel">
-                <a-input
-                  v-model:value="form.moonshotModel"
-                  placeholder="kimi-k2.6"
-                  data-testid="moonshot-model"
-                />
-              </a-form-item>
-
-              <a-form-item
-                label="API Key"
-                name="moonshotApiKey"
-                :extra="config.moonshotKeyConfigured ? '留空表示保持现有密钥不变；输入新密钥将覆盖保存' : '请输入 Kimi API Key'"
-              >
-                <a-input-password
-                  v-model:value="form.moonshotApiKey"
-                  placeholder="输入新的 Kimi API Key（留空保持不变）"
-                  autocomplete="new-password"
-                  data-testid="moonshot-api-key"
-                />
-              </a-form-item>
-
-              <a-form-item v-if="config.moonshotKeyConfigured" name="clearMoonshotApiKey">
-                <a-checkbox v-model:checked="form.clearMoonshotApiKey">
-                  清除已保存的第一模型 API Key
-                </a-checkbox>
-              </a-form-item>
-            </a-card>
-          </a-col>
-
-          <a-col :xs="24" :lg="12">
-            <a-card type="inner" title="第二模型（默认主力模型：gpt-6.1-sol / OpenAI 兼容中转）">
-              <a-descriptions bordered :column="1" size="small" style="margin-bottom: 16px">
-                <a-descriptions-item label="当前密钥状态">
-                  <a-tag :color="config.claudeKeyConfigured ? 'green' : 'default'" data-testid="claude-key-status">
-                    {{ config.claudeKeyConfigured ? `已配置（${config.claudeApiKeyMasked}）` : '未配置' }}
-                  </a-tag>
-                </a-descriptions-item>
-              </a-descriptions>
-
-              <a-form-item label="API 基础地址（HTTPS）" name="claudeBaseUrl">
-                <a-input
-                  v-model:value="form.claudeBaseUrl"
-                  placeholder="https://ai.axuremart.com/v1"
-                  data-testid="claude-base-url"
-                />
-              </a-form-item>
-
-              <a-form-item label="模型名称" name="claudeModel">
-                <a-input
-                  v-model:value="form.claudeModel"
-                  placeholder="gpt-6.1-sol"
-                  data-testid="claude-model"
-                />
-              </a-form-item>
-
-              <a-form-item
-                label="API Key"
-                name="claudeApiKey"
-                :extra="config.claudeKeyConfigured ? '留空表示保持现有密钥不变；输入新密钥将覆盖保存' : '请输入第二模型 API Key'"
-              >
-                <a-input-password
-                  v-model:value="form.claudeApiKey"
-                  placeholder="输入新的第二模型 API Key（留空保持不变）"
-                  autocomplete="new-password"
-                  data-testid="claude-api-key"
-                />
-              </a-form-item>
-
-              <a-form-item v-if="config.claudeKeyConfigured" name="clearClaudeApiKey">
-                <a-checkbox v-model:checked="form.clearClaudeApiKey">
-                  清除已保存的第二模型 API Key
-                </a-checkbox>
-              </a-form-item>
-            </a-card>
-          </a-col>
-        </a-row>
-
-        <div style="margin-top: 16px">
+        <div v-if="canEdit" style="margin-top: 16px">
           <a-button type="primary" :loading="saving" @click="handleSave" data-testid="save-model-config">
-            保存配置并应用模式
+            保存配置并应用
           </a-button>
-          <a-button style="margin-left: 8px" @click="loadConfig" :disabled="saving">
-            刷新状态
-          </a-button>
+          <span style="margin-left: 12px; color: #8c8c8c; font-size: 12px">
+            调整顺位、增删模型或修改密钥后，点击“保存配置并应用”即刻热生效。
+          </span>
         </div>
-      </a-form>
+      </a-card>
     </a-card>
+
+    <a-modal
+      v-model:open="editModalVisible"
+      :title="editingIndex === -1 ? '新增规划模型' : '编辑规划模型'"
+      ok-text="确定"
+      cancel-text="取消"
+      @ok="handleConfirmEdit"
+    >
+      <a-form layout="vertical" :model="editingForm">
+        <a-form-item label="显示名称（备注）">
+          <a-input
+            v-model:value="editingForm.displayName"
+            placeholder="例如：千问 Qwen4-Max（留空默认取模型名称）"
+          />
+        </a-form-item>
+        <a-form-item label="模型名称（请求体 model 参数）" required>
+          <a-input
+            v-model:value="editingForm.model"
+            placeholder="例如：qwen4-max、kimi-k3.1-pro、ZHIPU/GLM-5.4、deepseek-v4.1-flash"
+            data-testid="modal-model-name"
+          />
+        </a-form-item>
+        <a-form-item label="API 基础地址（HTTPS）" required>
+          <a-input
+            v-model:value="editingForm.baseUrl"
+            placeholder="https://maas.qianwenaiapi.com/compatible-mode/v1"
+            data-testid="modal-base-url"
+          />
+        </a-form-item>
+        <a-form-item
+          label="独立 API Key"
+          :extra="editingForm.apiKeyConfigured ? `当前已保存：${editingForm.apiKeyMasked}；留空表示保持现有密钥不变，输入新密钥将覆盖保存` : '请输入该模型对应的 API Key'"
+        >
+          <a-input-password
+            v-model:value="editingForm.apiKey"
+            placeholder="输入新的 API Key（留空保持不变）"
+            autocomplete="new-password"
+            data-testid="modal-api-key"
+          />
+        </a-form-item>
+        <a-form-item v-if="editingForm.apiKeyConfigured">
+          <a-checkbox v-model:checked="editingForm.clearApiKey">
+            清除该模型已保存的 API Key
+          </a-checkbox>
+        </a-form-item>
+        <a-form-item label="启用状态">
+          <a-switch v-model:checked="editingForm.enabled" checked-children="启用" un-checked-children="停用" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
 
     <a-card title="规划模型历史调用明细" style="margin-top: 16px" data-testid="planning-model-call-logs-card">
       <a-space style="margin-bottom: 16px" wrap>
@@ -187,13 +197,18 @@
         </a-select>
         <a-select
           v-model:value="logFilters.provider"
-          placeholder="命中通道"
+          placeholder="命中顺位/通道"
           allow-clear
-          style="width: 130px"
+          style="width: 140px"
           @change="handleSearchLogs"
         >
-          <a-select-option value="PRIMARY">第一模型</a-select-option>
-          <a-select-option value="SECONDARY">第二模型</a-select-option>
+          <a-select-option value="PRIORITY_1">第1顺位</a-select-option>
+          <a-select-option value="PRIORITY_2">第2顺位</a-select-option>
+          <a-select-option value="PRIORITY_3">第3顺位</a-select-option>
+          <a-select-option value="PRIORITY_4">第4顺位</a-select-option>
+          <a-select-option value="PRIORITY_5">第5顺位</a-select-option>
+          <a-select-option value="PRIMARY">第一模型（历史）</a-select-option>
+          <a-select-option value="SECONDARY">第二模型（历史）</a-select-option>
           <a-select-option value="EXTERNAL">外部端点</a-select-option>
         </a-select>
         <a-input
@@ -236,7 +251,7 @@
             {{ formatLogTime(record.createdAt) }}
           </template>
           <template v-else-if="column.dataIndex === 'taskCode'">
-            <router-link v-if="record.taskId && record.taskCode" :to="`/tasks/${record.taskId}`">
+            <router-link v-if="record.taskId && record.taskCode && canViewTaskDetail" :to="`/tasks/${record.taskId}`">
               {{ record.taskCode }}
             </router-link>
             <span v-else>{{ record.taskCode || '—' }}</span>
@@ -294,22 +309,21 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { message } from 'ant-design-vue'
 import request from '../../api/request'
+import { useAuthStore } from '../../store/auth'
 import ModelCallDetailView from '../../components/ModelCallDetailView.vue'
+
+const authStore = useAuthStore()
+const canEdit = computed(() => authStore.role === 'CONFIG_ADMIN')
+const canViewTaskDetail = computed(() => authStore.role === 'OPERATOR' || authStore.role === 'SYSTEM_ADMIN')
 
 const loading = ref(false)
 const saving = ref(false)
 
 const config = reactive({
-  moonshotBaseUrl: 'https://api.moonshot.cn/v1',
-  moonshotModel: 'kimi-k2.6',
-  moonshotKeyConfigured: false,
-  moonshotApiKeyMasked: '',
-  fallbackEnabled: false,
-  activeMode: 'SECONDARY_ONLY',
-  claudeBaseUrl: 'https://ai.axuremart.com/v1',
-  claudeModel: 'gpt-6.1-sol',
-  claudeKeyConfigured: false,
-  claudeApiKeyMasked: '',
+  activeMode: 'AUTO_FAILOVER',
+  activeModelId: '',
+  fallbackEnabled: true,
+  models: [],
   lastUsedSlot: 'NONE',
   lastUsedModel: '',
   lastCallStatus: '尚未发生模型调用',
@@ -317,51 +331,53 @@ const config = reactive({
 })
 
 const form = reactive({
-  moonshotBaseUrl: 'https://api.moonshot.cn/v1',
-  moonshotModel: 'kimi-k2.6',
-  moonshotApiKey: '',
-  clearMoonshotApiKey: false,
-  activeMode: 'SECONDARY_ONLY',
-  claudeBaseUrl: 'https://ai.axuremart.com/v1',
-  claudeModel: 'gpt-6.1-sol',
-  claudeApiKey: '',
-  clearClaudeApiKey: false
+  activeMode: 'AUTO_FAILOVER',
+  activeModelId: '',
+  models: []
 })
 
-const activeModeLabel = computed(() => {
-  if (config.activeMode === 'SECONDARY_ONLY') return '强制仅使用第二模型'
-  if (config.activeMode === 'AUTO_FAILOVER') return '主备自动切换（第一模型优先 -> 第二模型兜底）'
-  return '仅使用第一模型'
-})
-
-const activeModeColor = computed(() => {
-  if (config.activeMode === 'SECONDARY_ONLY') return 'purple'
-  if (config.activeMode === 'AUTO_FAILOVER') return 'green'
-  return 'blue'
+const modelColumns = computed(() => {
+  const cols = [
+    { title: '顺位', key: 'priority', width: 95 },
+    { title: '显示名称', key: 'displayName', width: 190 },
+    { title: '模型名称（model）', dataIndex: 'model', width: 185 },
+    { title: 'API 基础地址', dataIndex: 'baseUrl' },
+    { title: 'API Key 状态', key: 'apiKey', width: 175 },
+    { title: '状态', key: 'enabled', width: 90 }
+  ]
+  if (canEdit.value) {
+    cols.push({ title: '操作', key: 'actions', width: 220 })
+  }
+  return cols
 })
 
 const currentPreferredModelText = computed(() => {
-  if (config.activeMode === 'SECONDARY_ONLY') {
-    return `第二模型：${config.claudeModel}（${config.claudeBaseUrl}）`
-  }
-  if (config.activeMode === 'AUTO_FAILOVER') {
-    return `第一模型：${config.moonshotModel}（不可用时自动切换第二模型：${config.claudeModel}）`
-  }
-  return `第一模型：${config.moonshotModel}（${config.moonshotBaseUrl}）`
+  const list = Array.isArray(config.models) ? config.models : []
+  if (list.length === 0) return '未配置模型'
+  const enabledNames = list.filter((m) => m.enabled).map((m) => m.model)
+  if (enabledNames.length === 0) return '当前无已启用模型'
+  return enabledNames.join(' → ')
 })
 
 function applyView(data) {
   if (!data) return
-  Object.assign(config, data)
-  form.moonshotBaseUrl = data.moonshotBaseUrl || 'https://api.moonshot.cn/v1'
-  form.moonshotModel = data.moonshotModel || 'kimi-k2.6'
-  form.moonshotApiKey = ''
-  form.clearMoonshotApiKey = false
-  form.activeMode = data.activeMode || (data.fallbackEnabled ? 'AUTO_FAILOVER' : 'SECONDARY_ONLY')
-  form.claudeBaseUrl = data.claudeBaseUrl || 'https://ai.axuremart.com/v1'
-  form.claudeModel = data.claudeModel || 'gpt-6.1-sol'
-  form.claudeApiKey = ''
-  form.clearClaudeApiKey = false
+  config.models = Array.isArray(data.models) ? data.models : []
+  config.lastUsedSlot = data.lastUsedSlot || 'NONE'
+  config.lastUsedModel = data.lastUsedModel || ''
+  config.lastCallStatus = data.lastCallStatus || '尚未发生模型调用'
+  config.lastCallAt = data.lastCallAt || ''
+
+  form.models = config.models.map((m) => ({
+    id: m.id,
+    displayName: m.displayName || m.model,
+    baseUrl: m.baseUrl || '',
+    model: m.model || '',
+    enabled: m.enabled !== false,
+    apiKeyConfigured: Boolean(m.apiKeyConfigured),
+    apiKeyMasked: m.apiKeyMasked || '',
+    apiKey: '',
+    clearApiKey: false
+  }))
 }
 
 async function loadConfig() {
@@ -374,25 +390,121 @@ async function loadConfig() {
   }
 }
 
+const editModalVisible = ref(false)
+const editingIndex = ref(-1)
+const editingForm = reactive({
+  id: '',
+  displayName: '',
+  model: '',
+  baseUrl: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+  apiKey: '',
+  clearApiKey: false,
+  apiKeyConfigured: false,
+  apiKeyMasked: '',
+  enabled: true
+})
+
+function openAddModal() {
+  editingIndex.value = -1
+  editingForm.id = `model-${Date.now().toString(36)}`
+  editingForm.displayName = ''
+  editingForm.model = ''
+  editingForm.baseUrl = 'https://maas.qianwenaiapi.com/compatible-mode/v1'
+  editingForm.apiKey = ''
+  editingForm.clearApiKey = false
+  editingForm.apiKeyConfigured = false
+  editingForm.apiKeyMasked = ''
+  editingForm.enabled = true
+  editModalVisible.value = true
+}
+
+function openEditModal(record, index) {
+  editingIndex.value = index
+  editingForm.id = record.id
+  editingForm.displayName = record.displayName || record.model
+  editingForm.model = record.model
+  editingForm.baseUrl = record.baseUrl
+  editingForm.apiKey = record.apiKey || ''
+  editingForm.clearApiKey = Boolean(record.clearApiKey)
+  editingForm.apiKeyConfigured = Boolean(record.apiKeyConfigured)
+  editingForm.apiKeyMasked = record.apiKeyMasked || ''
+  editingForm.enabled = record.enabled !== false
+  editModalVisible.value = true
+}
+
+function handleConfirmEdit() {
+  const model = (editingForm.model || '').trim()
+  const baseUrl = (editingForm.baseUrl || '').trim()
+  if (!model) {
+    message.warning('请输入模型名称')
+    return
+  }
+  if (!baseUrl || !baseUrl.startsWith('https://')) {
+    message.warning('API 基础地址必须以 https:// 开头')
+    return
+  }
+  const item = {
+    id: editingForm.id,
+    displayName: (editingForm.displayName || '').trim() || model,
+    model,
+    baseUrl,
+    apiKey: (editingForm.apiKey || '').trim(),
+    clearApiKey: Boolean(editingForm.clearApiKey),
+    apiKeyConfigured: editingForm.apiKeyConfigured,
+    apiKeyMasked: editingForm.apiKeyMasked,
+    enabled: Boolean(editingForm.enabled)
+  }
+  if (editingIndex.value === -1) {
+    form.models.push(item)
+    if (!form.activeModelId) {
+      form.activeModelId = item.id
+    }
+  } else {
+    form.models.splice(editingIndex.value, 1, item)
+  }
+  editModalVisible.value = false
+}
+
+function moveModel(index, delta) {
+  const target = index + delta
+  if (target < 0 || target >= form.models.length) return
+  const arr = [...form.models]
+  const [moved] = arr.splice(index, 1)
+  arr.splice(target, 0, moved)
+  form.models = arr
+}
+
+function removeModel(index) {
+  if (form.models.length <= 1) return
+  const [removed] = form.models.splice(index, 1)
+  if (removed && form.activeModelId === removed.id) {
+    form.activeModelId = form.models[0]?.id || ''
+  }
+}
+
 async function handleSave() {
-  if (saving.value) return
+  if (!canEdit.value || saving.value) return
+  if (form.models.length === 0) {
+    message.warning('至少需要保留一个规划模型')
+    return
+  }
   saving.value = true
   try {
     const payload = {
-      moonshotBaseUrl: form.moonshotBaseUrl,
-      moonshotModel: form.moonshotModel,
-      moonshotApiKey: form.moonshotApiKey,
-      clearMoonshotApiKey: form.clearMoonshotApiKey,
-      fallbackEnabled: form.activeMode !== 'PRIMARY_ONLY',
-      activeMode: form.activeMode,
-      claudeBaseUrl: form.claudeBaseUrl,
-      claudeModel: form.claudeModel,
-      claudeApiKey: form.claudeApiKey,
-      clearClaudeApiKey: form.clearClaudeApiKey
+      activeMode: 'AUTO_FAILOVER',
+      models: form.models.map((m) => ({
+        id: m.id,
+        displayName: m.displayName,
+        baseUrl: m.baseUrl,
+        model: m.model,
+        apiKey: m.apiKey,
+        clearApiKey: m.clearApiKey,
+        enabled: m.enabled
+      }))
     }
     const res = await request.put('/system-settings/planning-models', payload)
     applyView(res.data)
-    message.success('规划模型配置及调用模式已保存并生效')
+    message.success('规划模型配置及调用顺位已保存并生效')
   } finally {
     saving.value = false
   }
@@ -422,7 +534,7 @@ const logColumns = [
   { title: '调用时间', dataIndex: 'createdAt', width: 165 },
   { title: '任务编号', dataIndex: 'taskCode', width: 170 },
   { title: '调用类型', dataIndex: 'callType', width: 105 },
-  { title: '通道 / 模型', dataIndex: 'modelName', width: 200 },
+  { title: '顺位 / 模型', dataIndex: 'modelName', width: 220 },
   { title: '状态', dataIndex: 'status', width: 80 },
   { title: '耗时', dataIndex: 'elapsedMs', width: 90 },
   { title: 'Token（入/出/总）', key: 'tokens', width: 145 },
@@ -445,14 +557,17 @@ function callTypeColor(type) {
 }
 
 function providerLabel(provider) {
+  if (!provider) return '—'
+  if (provider.startsWith('PRIORITY_')) return `第${provider.slice('PRIORITY_'.length)}顺位`
   if (provider === 'PRIMARY') return '第一模型'
   if (provider === 'SECONDARY') return '第二模型'
   if (provider === 'EXTERNAL') return '外部端点'
-  return provider || '—'
+  return provider
 }
 
 function providerColor(provider) {
-  if (provider === 'PRIMARY') return 'cyan'
+  if (provider === 'PRIORITY_1' || provider === 'PRIMARY') return 'cyan'
+  if (provider && provider.startsWith('PRIORITY_')) return 'blue'
   if (provider === 'SECONDARY') return 'purple'
   return 'default'
 }

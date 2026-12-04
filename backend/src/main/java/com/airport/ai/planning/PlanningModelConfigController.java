@@ -18,12 +18,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * System-admin endpoint for configuring the primary (Kimi) and secondary (Anthropic Claude)
- * planning model API keys, automatic failover, and querying historical planning model call logs.
+ * 规划模型配置与调用明细接口：
+ * CONFIG_ADMIN 可查看与修改配置；SYSTEM_ADMIN 与 OPERATOR 仅可查看配置与查询调用明细。
  */
 @RestController
 @RequestMapping("/api/v1/system-settings/planning-models")
-@PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'OPERATOR')")
 public class PlanningModelConfigController {
     private final PlanningModelConfigService service;
     private final CurrentUser currentUser;
@@ -36,16 +35,19 @@ public class PlanningModelConfigController {
     }
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('CONFIG_ADMIN', 'SYSTEM_ADMIN', 'OPERATOR')")
     public ApiResponse<Map<String, Object>> get() {
         return ApiResponse.ok(service.currentView());
     }
 
     @PutMapping
+    @PreAuthorize("hasRole('CONFIG_ADMIN')")
     public ApiResponse<Map<String, Object>> update(@RequestBody PlanningModelConfigService.UpdateRequest request) {
         return ApiResponse.ok(service.update(request, currentUser.get()));
     }
 
     @GetMapping("/call-logs")
+    @PreAuthorize("hasAnyRole('CONFIG_ADMIN', 'SYSTEM_ADMIN', 'OPERATOR')")
     public ApiResponse<PageResult<PlanningModelCallLog>> listCallLogs(
             @RequestParam(required = false) String taskCode,
             @RequestParam(required = false) String callType,

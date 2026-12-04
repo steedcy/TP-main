@@ -43,6 +43,7 @@ public class ClaudeChatClient implements PlanningChatClient {
     private volatile boolean anthropicProtocol;
     private volatile String apiKey;
     private volatile String model;
+    private volatile String slotTag = "SECONDARY";
     private final int maxTokens;
     private final Duration timeout;
 
@@ -70,17 +71,36 @@ public class ClaudeChatClient implements PlanningChatClient {
                 .replaceAll("/+$", "");
         boolean useAnthropic = isAnthropicNative(base);
         String suffix = useAnthropic ? "/messages" : "/chat/completions";
-        URI nextEndpoint = URI.create(base.endsWith("/v1") ? base + suffix : base + "/v1" + suffix);
+        String normalizedBase = base;
+        if (normalizedBase.endsWith(suffix)) {
+            normalizedBase = normalizedBase.substring(0, normalizedBase.length() - suffix.length());
+        }
+        URI nextEndpoint;
+        if (base.endsWith(suffix)) {
+            nextEndpoint = URI.create(base);
+        } else if (base.matches(".*/v\\d+$")) {
+            nextEndpoint = URI.create(base + suffix);
+        } else {
+            nextEndpoint = URI.create(base + "/v1" + suffix);
+        }
         if (!"https".equals(nextEndpoint.getScheme()) || nextEndpoint.getUserInfo() != null
                 || nextEndpoint.getQuery() != null || nextEndpoint.getFragment() != null) {
-            throw new IllegalArgumentException("Secondary model base URL must be HTTPS without credentials or query parameters");
+            throw new IllegalArgumentException("模型 API 地址必须为 HTTPS 且不能包含账号密码或查询参数");
         }
-        this.configuredBaseUrl = base;
+        this.configuredBaseUrl = normalizedBase;
         this.endpoint = nextEndpoint;
         this.anthropicProtocol = useAnthropic;
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model == null ? "" : model.trim();
     }
+
+    public void setSlotTag(String slotTag) {
+        if (slotTag != null && !slotTag.isBlank()) {
+            this.slotTag = slotTag.trim();
+        }
+    }
+
+    public String slotTag() { return slotTag; }
 
     private static boolean isAnthropicNative(String base) {
         return base.contains("anthropic.com");
@@ -104,15 +124,16 @@ public class ClaudeChatClient implements PlanningChatClient {
         boolean useAnthropic = this.anthropicProtocol;
         String currentApiKey = this.apiKey;
         String currentModel = this.model;
+        String currentSlotTag = this.slotTag;
         if (currentApiKey.isBlank() || currentModel.isBlank()) {
-            throw MoonshotChatClient.CallFailure.unavailable("1004", "第二模型密钥或模型名称未配置");
+            throw MoonshotChatClient.CallFailure.unavailable("1004", "模型[" + (currentModel.isBlank() ? currentSlotTag : currentModel) + "]密钥或模型名称未配置");
         }
         long started = System.nanoTime();
         String responseBody = null;
         try {
             String userContent = mapper.writeValueAsString(input);
             userContent = com.airport.ai.task.SceneParamsPrivacyGuard.sanitizeText(userContent);
-            PlanningModelCallContext.recordRequest("SECONDARY", currentModel, instruction + JSON_ONLY_SUFFIX, userContent);
+            PlanningModelCallContext.recordRequest(currentSlotTag, currentModel, instruction + JSON_ONLY_SUFFIX, userContent);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", currentModel);
             body.put("max_tokens", maxTokens);
@@ -143,7 +164,7 @@ public class ClaudeChatClient implements PlanningChatClient {
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             responseBody = response.body();
             if (response.statusCode() != 200) {
-                MoonshotChatClient.CallFailure fail = MoonshotChatClient.CallFailure.unavailable("1003", "第二模型调用失败，HTTP " + response.statusCode());
+                MoonshotChatClient.CallFailure fail = MoonshotChatClient.CallFailure.unavailable("1003", "模型[" + currentModel + "]调用失败，HTTP " + response.statusCode());
                 PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, fail.code(), fail.getMessage());
                 throw fail;
             }

@@ -7,8 +7,10 @@ $backendPath = Join-Path $ProjectRoot 'backend'
 
 # Already-running terminals may not have inherited newly saved Windows variables.
 # Read only these settings, without displaying or copying credentials to files.
-foreach ($settingName in @('MOONSHOT_API_KEY', 'MOONSHOT_BASE_URL', 'MOONSHOT_MODEL',
-        'MOONSHOT_MAX_TOKENS', 'PLANNING_MODEL_PROVIDER')) {
+foreach ($settingName in @('DASHSCOPE_API_KEY', 'DASHSCOPE_BASE_URL', 'DASHSCOPE_MAX_TOKENS',
+        'FALLBACK_MODEL_API_KEY', 'FALLBACK_MODEL_BASE_URL', 'FALLBACK_MODEL_NAME',
+        'MOONSHOT_API_KEY', 'MOONSHOT_BASE_URL', 'MOONSHOT_MODEL',
+        'MOONSHOT_MAX_TOKENS', 'PLANNING_MODEL_PROVIDER', 'PLANNING_ACTIVE_MODE', 'PLANNING_FALLBACK_ENABLED')) {
     if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($settingName, 'Process'))) {
         foreach ($settingScope in @('User', 'Machine')) {
             $settingValue = [Environment]::GetEnvironmentVariable($settingName, $settingScope)
@@ -20,12 +22,16 @@ foreach ($settingName in @('MOONSHOT_API_KEY', 'MOONSHOT_BASE_URL', 'MOONSHOT_MO
     }
 }
 if ([string]::IsNullOrWhiteSpace($env:PLANNING_MODEL_PROVIDER) -and
-        -not [string]::IsNullOrWhiteSpace($env:MOONSHOT_API_KEY)) {
+        (-not [string]::IsNullOrWhiteSpace($env:DASHSCOPE_API_KEY) -or
+         -not [string]::IsNullOrWhiteSpace($env:FALLBACK_MODEL_API_KEY) -or
+         -not [string]::IsNullOrWhiteSpace($env:MOONSHOT_API_KEY))) {
     $env:PLANNING_MODEL_PROVIDER = 'moonshot'
 }
 if ($env:PLANNING_MODEL_PROVIDER -eq 'moonshot' -and
+        [string]::IsNullOrWhiteSpace($env:DASHSCOPE_API_KEY) -and
+        [string]::IsNullOrWhiteSpace($env:FALLBACK_MODEL_API_KEY) -and
         [string]::IsNullOrWhiteSpace($env:MOONSHOT_API_KEY)) {
-    throw 'Moonshot provider selected, but MOONSHOT_API_KEY is missing.'
+    throw 'Planning model provider selected, but DASHSCOPE_API_KEY is missing.'
 }
 
 if (-not (Get-Command mvn -ErrorAction SilentlyContinue)) {

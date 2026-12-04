@@ -118,14 +118,17 @@ function callTypeColor(type) {
 }
 
 function providerLabel(provider) {
+  if (!provider) return '—'
+  if (provider.startsWith('PRIORITY_')) return `第${provider.slice('PRIORITY_'.length)}顺位`
   if (provider === 'PRIMARY') return '第一模型'
   if (provider === 'SECONDARY') return '第二模型'
   if (provider === 'EXTERNAL') return '外部端点'
-  return provider || '—'
+  return provider
 }
 
 function providerColor(provider) {
-  if (provider === 'PRIMARY') return 'cyan'
+  if (provider === 'PRIORITY_1' || provider === 'PRIMARY') return 'cyan'
+  if (provider && provider.startsWith('PRIORITY_')) return 'blue'
   if (provider === 'SECONDARY') return 'purple'
   return 'default'
 }
