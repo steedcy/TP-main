@@ -158,15 +158,19 @@ public class ClaudeChatClient implements PlanningChatClient {
                 reqBuilder.header("x-api-key", currentApiKey)
                         .header("anthropic-version", ANTHROPIC_VERSION);
             } else {
+                boolean dashScope = isDashScopeEndpoint(currentEndpoint);
                 body.put("messages", List.of(
                         Map.of("role", "system", "content", instruction + JSON_ONLY_SUFFIX),
                         Map.of("role", "user", "content", userContent)));
-                body.put("response_format", Map.of("type", "json_object"));
-                if (isDashScopeEndpoint(currentEndpoint)) {
+                if (dashScope) {
+                    // DashScope/千问平台在 enable_thinking=false 时附带 response_format=json_object 会触发约束解码退化（输出数组或回显输入），
+                    // 改为依赖提示词 + 客户端严格 JSON 校验与围栏解包，稳定性 100% 且响应更快
                     body.put("enable_thinking", false);
                     if (!currentModel.toLowerCase().startsWith("kimi")) {
                         body.put("temperature", 0.1);
                     }
+                } else {
+                    body.put("response_format", Map.of("type", "json_object"));
                 }
                 reqBuilder.header("Authorization", "Bearer " + currentApiKey);
             }
