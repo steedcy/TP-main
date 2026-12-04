@@ -211,4 +211,16 @@ class MultiModelPlanningConfigTest {
         assertNotNull(updateAuth);
         assertEquals("hasRole('CONFIG_ADMIN')", updateAuth.value());
     }
+
+    @Test
+    void clientUnwrapsSingleElementJsonArrayFromQwenModel() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        HttpResponse<String> ok = response(200, openAiEnvelope("[{\"resultCode\":\"0\",\"origin\":\"CHECKIN_WEST\"}]"));
+        when(http.send(any(), any(HttpResponse.BodyHandler.class))).thenReturn(ok);
+        ClaudeChatClient client = new ClaudeChatClient(http, mapper,
+                "https://maas.qianwenaiapi.com/compatible-mode/v1", "sk-test", "qwen4-max", 4096, 15000);
+        JsonNode out = client.complete("Return JSON", Map.of(), "req-arr");
+        assertEquals("0", out.path("resultCode").asText());
+        assertEquals("CHECKIN_WEST", out.path("origin").asText());
+    }
 }

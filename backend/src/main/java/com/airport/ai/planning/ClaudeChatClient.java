@@ -33,7 +33,7 @@ public class ClaudeChatClient implements PlanningChatClient {
     static final String ANTHROPIC_VERSION = "2023-06-01";
     static final String DEFAULT_BASE_URL = "https://ai.axuremart.com/v1";
     static final String DEFAULT_MODEL = "gpt-6.1-sol";
-    static final String JSON_ONLY_SUFFIX = "\n\n输出要求：只输出一个 JSON 对象本身，不要输出 Markdown 代码块、解释或任何其他文字。";
+    static final String JSON_ONLY_SUFFIX = "\n\n输出要求：只输出一个顶层 JSON 对象本身（必须以 { 开头、} 结尾，不要用数组 [] 包裹，不要输出 Markdown 代码块、解释或任何其他文字）。";
     private static final Pattern FENCED = Pattern.compile("^```(?:json)?\\s*\\n(.*)\\n```$", Pattern.DOTALL);
 
     private final HttpClient httpClient;
@@ -247,8 +247,11 @@ public class ClaudeChatClient implements PlanningChatClient {
 
     private JsonNode readObject(String text) throws IOException {
         JsonNode node = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(text);
+        if (node != null && node.isArray() && node.size() == 1 && node.get(0).isObject()) {
+            return node.get(0);
+        }
         if (node == null || !node.isObject()) {
-            throw new MoonshotChatClient.CallFailure("1002", "第二模型返回内容必须为 JSON 对象");
+            throw new MoonshotChatClient.CallFailure("1002", "模型返回内容必须为 JSON 对象");
         }
         return node;
     }
