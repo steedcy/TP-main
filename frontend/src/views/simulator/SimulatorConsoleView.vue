@@ -131,6 +131,7 @@ import {
 } from '../../api/simulator'
 import { submitTask, submitMeasurementEvent } from '../../api/task'
 import { capabilityLabel } from '../../constants/capability'
+import { formatDateTime } from '../../utils/dateTime'
 
 const measurementForm = ref({
   baggageLocation: 'MEASURE_WEST',
@@ -253,7 +254,7 @@ const columns = [
   { title: '操作', key: 'actions', width: 300 }
 ]
 const eventColumns = [
-  { title: '时间', dataIndex: 'occurredAt', key: 'occurredAt' },
+  { title: '时间', dataIndex: 'occurredAt', key: 'occurredAt', customRender: ({ text }) => formatDateTime(text) },
   { title: '事件', dataIndex: 'eventType', key: 'eventType' },
   { title: '来源', dataIndex: 'trigger', key: 'trigger' },
   { title: '原因码', dataIndex: 'reasonCode', key: 'reasonCode' },
@@ -265,7 +266,7 @@ const commandColumns = [
   { title: '能力', dataIndex: 'capabilityType', key: 'capabilityType', customRender: ({ text }) => text ? capabilityLabel(text) : '—' },
   { title: '任务', dataIndex: 'taskId', key: 'taskId' },
   { title: '状态', dataIndex: 'commandStatus', key: 'commandStatus' },
-  { title: '更新时间', dataIndex: 'updatedAt', key: 'updatedAt' }
+  { title: '更新时间', dataIndex: 'updatedAt', key: 'updatedAt', customRender: ({ text }) => formatDateTime(text) }
 ]
 
 function scenarioOptions(type) {

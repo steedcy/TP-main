@@ -10,6 +10,12 @@
       </a-select>
       <a-input v-model:value="filters.keyword" placeholder="按名称/编码检索" style="width: 200px" @pressEnter="fetchList" allow-clear @change="fetchList" />
       <a-button type="primary" @click="openCreate">新增设备</a-button>
+      <a-popconfirm
+        title="将为所有空闲托管仿真体自动重签发令牌并重启同步接入（执行中任务设备自动跳过），确认继续？"
+        @confirm="handleSyncSimulatorTokens"
+      >
+        <a-button :loading="syncingTokens">一键同步仿真令牌</a-button>
+      </a-popconfirm>
     </a-space>
 
     <a-table :dataSource="list" :columns="columns" rowKey="id" :pagination="pagination" @change="handleTableChange">
@@ -147,7 +153,8 @@ import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   listDevices, createDevice, updateDevice, testConnection,
-  updateDeviceStatus, deleteDevice, createAgent, listPresetAreas, retryDeviceOnboarding, rotateDeviceToken
+  updateDeviceStatus, deleteDevice, createAgent, listPresetAreas,
+  retryDeviceOnboarding, rotateDeviceToken, syncSimulatorTokens
 } from '../../api/device'
 import { DEVICE_TYPES as deviceTypes, deviceTypeLabel } from '../../constants/capability'
 
@@ -172,6 +179,7 @@ const columns = [
 
 const formVisible = ref(false)
 const submitLoading = ref(false)
+const syncingTokens = ref(false)
 const isEdit = ref(false)
 const formRef = ref(null)
 const tokenVisible = ref(false)
@@ -327,6 +335,20 @@ async function handleRotateToken(record) {
   tokenDeviceIsSimulator.value = record.isSimulator
   tokenVisible.value = true
   await fetchList()
+}
+
+async function handleSyncSimulatorTokens() {
+  syncingTokens.value = true
+  try {
+    const resp = await syncSimulatorTokens({ reissueTokens: true, skipAlive: false })
+    const summary = resp.data || {}
+    message.success(
+      `仿真令牌同步已触发：共 ${summary.total ?? 0} 台，已下发 ${summary.queued ?? 0} 台（重签发 ${summary.reissued ?? 0} 台），跳过 ${summary.skipped ?? 0} 台`
+    )
+    await fetchList()
+  } finally {
+    syncingTokens.value = false
+  }
 }
 
 async function handleToggleStatus(record) {

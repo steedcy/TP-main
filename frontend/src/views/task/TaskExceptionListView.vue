@@ -54,6 +54,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { listTaskExceptions } from '../../api/task'
 import { inScope, scopeCounts, scopeForStatus } from '../../utils/exceptionScope'
+import { formatDateTime } from '../../utils/dateTime'
 
 const route = useRoute()
 const exceptions = ref([])
@@ -81,7 +82,7 @@ const columns = [
   { title: '步骤', dataIndex: 'stepSeq' },
   { title: '异常类型', dataIndex: 'exceptionType' },
   { title: '原因码', dataIndex: 'reasonCode', width: 220, ellipsis: true },
-  { title: '发生时间', dataIndex: 'occurredAt' },
+  { title: '发生时间', dataIndex: 'occurredAt', customRender: ({ text }) => formatDateTime(text) },
   { title: '首次恢复动作', dataIndex: 'recoveryAction' },
   { title: '恢复结果', dataIndex: 'recoveryResult' },
   { title: '影响判断结论', dataIndex: 'impactConclusion' },

@@ -134,6 +134,7 @@ public class FailoverChatClient implements PlanningChatClient {
         this.lastUsedModel = modelName;
         this.lastCallStatus = status;
         this.lastCallAt = TS_FMT.format(Instant.now());
+        PlanningModelCallContext.recordProvider(slot);
     }
 
     @Override

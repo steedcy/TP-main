@@ -217,7 +217,7 @@
           <a-divider>事件时间线</a-divider>
           <a-timeline>
             <a-timeline-item v-for="(e, i) in dryRunResult.events" :key="i">
-              <b>{{ e.eventType }}</b>（{{ e.trigger }}）{{ e.detailSummary }} - {{ e.occurredAt }}
+              <b>{{ e.eventType }}</b>（{{ e.trigger }}）{{ e.detailSummary }} - {{ formatDateTime(e.occurredAt) }}
             </a-timeline-item>
           </a-timeline>
           <a-button v-if="dryRunResult.result === 'RUNNING'" danger style="margin-top: 12px" @click="handleCancelDryRun">取消试运行</a-button>
@@ -233,6 +233,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '../../store/auth'
 import { message } from 'ant-design-vue'
+import { formatDateTime } from '../../utils/dateTime'
 import {
   listBaselineTemplates, getBaselineTemplate, createBaselineTemplate, updateBaselineTemplate,
   getBaselineDryRun, cancelBaselineDryRun, dryRunBaselineTemplate, enableBaselineTemplate, disableBaselineTemplate, deleteBaselineTemplate

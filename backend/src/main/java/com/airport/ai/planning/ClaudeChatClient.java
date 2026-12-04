@@ -108,9 +108,11 @@ public class ClaudeChatClient implements PlanningChatClient {
             throw MoonshotChatClient.CallFailure.unavailable("1004", "第二模型密钥或模型名称未配置");
         }
         long started = System.nanoTime();
+        String responseBody = null;
         try {
             String userContent = mapper.writeValueAsString(input);
             userContent = com.airport.ai.task.SceneParamsPrivacyGuard.sanitizeText(userContent);
+            PlanningModelCallContext.recordRequest("SECONDARY", currentModel, instruction + JSON_ONLY_SUFFIX, userContent);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", currentModel);
             body.put("max_tokens", maxTokens);
@@ -139,10 +141,13 @@ public class ClaudeChatClient implements PlanningChatClient {
                     .build();
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            responseBody = response.body();
             if (response.statusCode() != 200) {
-                throw MoonshotChatClient.CallFailure.unavailable("1003", "第二模型调用失败，HTTP " + response.statusCode());
+                MoonshotChatClient.CallFailure fail = MoonshotChatClient.CallFailure.unavailable("1003", "第二模型调用失败，HTTP " + response.statusCode());
+                PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, fail.code(), fail.getMessage());
+                throw fail;
             }
-            JsonNode envelope = readObject(response.body());
+            JsonNode envelope = readObject(responseBody);
             String content = useAnthropic ? extractAnthropicText(envelope) : extractOpenAiText(envelope);
             Matcher fenced = FENCED.matcher(content);
             if (fenced.matches()) content = fenced.group(1).trim();
@@ -150,19 +155,26 @@ public class ClaudeChatClient implements PlanningChatClient {
             JsonNode usage = envelope.path("usage");
             int inTokens = usage.path("prompt_tokens").asInt(usage.path("input_tokens").asInt(0));
             int outTokens = usage.path("completion_tokens").asInt(usage.path("output_tokens").asInt(0));
+            long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+            PlanningModelCallContext.recordResponse(content, elapsedMs, inTokens, outTokens);
             LOG.info("SecondaryModel model={} elapsedMs={} inputTokens={} outputTokens={}", currentModel,
-                    (System.nanoTime() - started) / 1_000_000, inTokens, outTokens);
+                    elapsedMs, inTokens, outTokens);
             return result;
         } catch (MoonshotChatClient.CallFailure ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, ex.code(), ex.getMessage());
             throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "第二模型调用已中断");
             throw new MoonshotChatClient.CallFailure("1003", "第二模型调用已中断");
         } catch (java.net.http.HttpTimeoutException ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "第二模型调用超时");
             throw MoonshotChatClient.CallFailure.unavailable("1003", "第二模型调用超时");
         } catch (JsonProcessingException ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1002", "第二模型返回内容不是有效 JSON");
             throw new MoonshotChatClient.CallFailure("1002", "第二模型返回内容不是有效 JSON");
         } catch (IOException ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "第二模型网络连接异常");
             throw MoonshotChatClient.CallFailure.unavailable("1003", "第二模型网络连接异常");
         }
     }

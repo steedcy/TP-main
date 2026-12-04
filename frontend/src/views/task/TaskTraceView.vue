@@ -4,7 +4,7 @@
       <!-- 对应5.7.1界面元素：任务编号、时间范围、任务族/状态筛选 -->
       <a-space direction="vertical" style="width: 100%; margin-bottom: 12px">
         <a-input v-model:value="filters.taskCode" placeholder="任务编号（精确）" @pressEnter="fetchList" />
-        <a-range-picker v-model:value="timeRange" show-time format="YYYY-MM-DD HH:mm:ss" style="width: 100%" @change="fetchList" />
+        <a-range-picker v-model:value="timeRange" format="YYYY-MM-DD" style="width: 100%" @change="fetchList" />
         <a-select v-model:value="filters.taskFamily" placeholder="任务族" allow-clear style="width: 100%" @change="fetchList">
           <a-select-option v-for="d in taskDefinitions" :key="d.definitionCode" :value="d.definitionCode">{{ d.taskName }}</a-select-option>
         </a-select>
@@ -22,7 +22,7 @@
             <a-list-item-meta :description="item.taskGoal">
               <template #title>{{ item.taskCode }} · {{ statusLabel(item.status) }}</template>
             </a-list-item-meta>
-            <span>{{ item.createdAt }}</span>
+            <span>{{ formatDateTime(item.createdAt) }}</span>
           </a-list-item>
         </template>
       </a-list>
@@ -39,7 +39,7 @@
         <a-card title="计划版本列表" size="small" v-if="planVersions.length">
           <a-collapse>
             <a-collapse-panel v-for="pv in planVersions" :key="pv.versionNo" :id="`plan-version-${pv.id}`"
-                               :header="`版本${pv.versionNo}（${sourceLabel(pv.source)}） - 冻结时间: ${pv.frozenAt || '未冻结'} - 可执行步骤数: ${pv.planSteps?.length ?? 0}`">
+                               :header="`版本${pv.versionNo}（${sourceLabel(pv.source)}） - 冻结时间: ${formatDateTime(pv.frozenAt, '未冻结')} - 可执行步骤数: ${pv.planSteps?.length ?? 0}`">
               <a-descriptions bordered :column="2" size="small">
                 <a-descriptions-item label="结构校验">{{ checkLabel(pv.structureCheckResult) }}</a-descriptions-item>
                 <a-descriptions-item label="能力校验">{{ checkLabel(pv.capabilityCheckResult) }}</a-descriptions-item>
@@ -88,7 +88,7 @@
         <a-card title="最终结果" size="small" style="margin-top: 12px">
           <a-descriptions bordered :column="1" size="small">
             <a-descriptions-item label="任务终态">{{ statusLabel(selectedTask?.status) }}</a-descriptions-item>
-            <a-descriptions-item label="完成/更新时间">{{ selectedTask?.updatedAt }}</a-descriptions-item>
+            <a-descriptions-item label="完成/更新时间">{{ formatDateTime(selectedTask?.updatedAt) }}</a-descriptions-item>
             <a-descriptions-item label="结果摘要">{{ resultSummary }}</a-descriptions-item>
           </a-descriptions>
         </a-card>
@@ -100,7 +100,7 @@
           <a-empty v-if="!filteredEvents.length" description="暂无事件记录" />
           <a-timeline v-else>
             <a-timeline-item v-for="e in filteredEvents" :key="e.id">
-              {{ e.occurredAt }} - <b>{{ translateEventType(e.eventType) }}</b> - {{ triggerLabel(e.trigger) }}
+              {{ formatDateTime(e.occurredAt) }} - <b>{{ translateEventType(e.eventType) }}</b> - {{ triggerLabel(e.trigger) }}
               <span v-if="e.reasonCode" style="color: #fa8c16">（原因：{{ translateEventReasonCode(e.reasonCode) }}）</span>
               <div v-if="e.detailSummary">{{ replaceCapabilityCodesInText(e.detailSummary) }}</div>
             </a-timeline-item>
@@ -118,6 +118,7 @@ import { listTasks, getTask, getTaskEvents, getPlanVersions, getStepAssignments,
 import { listTaskDefinitions } from '../../api/taskDefinition'
 import { capabilityLabel, replaceCapabilityCodesInText } from '../../constants/capability'
 import { translateEventType, translateEventReasonCode } from '../../constants/taskDisplay'
+import { formatDateTime } from '../../utils/dateTime'
 
 const filters = reactive({ taskCode: '', taskFamily: undefined, status: undefined })
 const taskDefinitions = ref([])
@@ -249,10 +250,10 @@ const preservedResults = computed(() => {
 })
 
 async function fetchList() {
-  const params = { taskCode: filters.taskCode || undefined, taskFamily: filters.taskFamily, status: filters.status, size: 50 }
+  const params = { taskCode: filters.taskCode || undefined, taskFamily: filters.taskFamily, status: filters.status, size: 200 }
   if (timeRange.value?.length === 2) {
-    params.createdFrom = timeRange.value[0].format('YYYY-MM-DDTHH:mm:ss')
-    params.createdTo = timeRange.value[1].format('YYYY-MM-DDTHH:mm:ss')
+    params.createdFrom = timeRange.value[0].startOf('day').format('YYYY-MM-DDTHH:mm:ss')
+    params.createdTo = timeRange.value[1].endOf('day').format('YYYY-MM-DDTHH:mm:ss')
   }
   const resp = await listTasks(params)
   taskList.value = resp.data.content || resp.data

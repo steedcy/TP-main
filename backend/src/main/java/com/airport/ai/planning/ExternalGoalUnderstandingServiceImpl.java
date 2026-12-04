@@ -52,17 +52,22 @@ public class ExternalGoalUnderstandingServiceImpl implements GoalUnderstandingSe
             resp.setErrorMessage("规划模型服务地址未配置");
             return resp;
         }
+        long started = System.nanoTime();
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setBearerAuth(apiKey);
             headers.set("X-Request-ID", request.getRequestId());
             HttpEntity<GoalUnderstandingRequest> entity = new HttpEntity<>(request, headers);
-            return restTemplate.exchange(endpoint, HttpMethod.POST, entity, GoalUnderstandingResponse.class).getBody();
+            PlanningModelCallContext.recordRequest("EXTERNAL", endpoint, null, null);
+            GoalUnderstandingResponse body = restTemplate.exchange(endpoint, HttpMethod.POST, entity, GoalUnderstandingResponse.class).getBody();
+            PlanningModelCallContext.recordResponse(null, (System.nanoTime() - started) / 1_000_000, null, null);
+            return body;
         } catch (RestClientException ex) {
             // 超时/网络异常统一转失败结果，由调用方转"不进入计划生成"，不在此处重试
             GoalUnderstandingResponse resp = new GoalUnderstandingResponse();
             resp.setResultCode("1003");
             resp.setErrorMessage("目标理解服务调用超时或不可用: " + ex.getMessage());
+            PlanningModelCallContext.recordFailure(null, (System.nanoTime() - started) / 1_000_000, "1003", resp.getErrorMessage());
             return resp;
         }
     }

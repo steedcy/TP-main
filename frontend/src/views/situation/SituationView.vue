@@ -203,6 +203,7 @@ import request from '../../api/request'
 import { markerZIndex, offlineSummary, reportedAtClass, findOverlappingDevices, hasSameTierOverlap } from '../../utils/situationMarkers'
 import { DEVICE_TYPES, deviceTypeLabel, capabilityLabel } from '../../constants/capability'
 import { useAuthStore } from '../../store/auth'
+import { formatDateTime } from '../../utils/dateTime'
 
 const MAP_WIDTH = 2000
 const MAP_HEIGHT = 600
@@ -292,7 +293,7 @@ const canvasStyle = computed(() => ({
   height: `${baseHeight.value}px`,
   transform: `translate(${pan.value.x}px, ${pan.value.y}px) scale(${zoom.value})`
 }))
-const generatedAtLabel = computed(() => generatedAt.value || '尚无数据')
+const generatedAtLabel = computed(() => generatedAt.value ? formatDateTime(generatedAt.value) : '尚无数据')
 
 function coordinate(value) {
   return value === null || value === undefined || value === '' ? '—' : Number(value).toFixed(1).replace(/\.0$/, '')

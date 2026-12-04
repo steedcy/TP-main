@@ -26,6 +26,7 @@ public interface DeviceMapper {
                               @Param("onlineStatus") String onlineStatus);
     int insert(Device device);
     List<String> findActiveSimulatorEndpoints();
+    List<Device> findActiveSimulators();
     int updateOnboarding(@Param("deviceId") Long deviceId, @Param("status") String status,
                          @Param("message") String message);
     int failInterruptedOnboarding();

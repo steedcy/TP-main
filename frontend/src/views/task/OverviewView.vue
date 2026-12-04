@@ -40,7 +40,7 @@
           <template #renderItem="{ item }">
             <a-list-item style="cursor: pointer" @click="selectedException = item">
               <a-tag color="orange">{{ item.exceptionType }}</a-tag>
-              任务{{ item.taskCode }} · {{ item.exceptionStatus }} · {{ item.occurredAt }}
+              任务{{ item.taskCode }} · {{ item.exceptionStatus }} · {{ formatDateTime(item.occurredAt) }}
             </a-list-item>
           </template>
         </a-list>
@@ -49,7 +49,7 @@
         <a-descriptions v-if="selectedException" bordered :column="1">
           <a-descriptions-item label="任务"><router-link :to="`/tasks/${selectedException.taskId}`">{{ selectedException.taskCode }}</router-link></a-descriptions-item>
           <a-descriptions-item label="异常类型">{{ selectedException.exceptionType }}</a-descriptions-item>
-          <a-descriptions-item label="发生时间">{{ selectedException.occurredAt }}</a-descriptions-item>
+          <a-descriptions-item label="发生时间">{{ formatDateTime(selectedException.occurredAt) }}</a-descriptions-item>
           <a-descriptions-item label="处置状态">{{ selectedException.exceptionStatus }}</a-descriptions-item>
           <a-descriptions-item label="原因码">{{ selectedException.reasonCode || '—' }}</a-descriptions-item>
           <a-descriptions-item label="影响判断">{{ selectedException.impactConclusion || '—' }}</a-descriptions-item>
@@ -64,6 +64,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../store/auth'
 import request from '../../api/request'
+import { formatDateTime } from '../../utils/dateTime'
 
 const router = useRouter()
 const auth = useAuthStore()

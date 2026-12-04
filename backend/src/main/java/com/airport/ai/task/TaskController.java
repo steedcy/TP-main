@@ -29,6 +29,8 @@ public class TaskController {
     private final TaskService taskService;
     private final TaskEventService taskEventService;
     private final CurrentUser currentUser;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.airport.ai.planning.PlanningModelCallLogService planningModelCallLogService;
 
     public TaskController(TaskService taskService, TaskEventService taskEventService, CurrentUser currentUser) {
         this.taskService = taskService;
@@ -153,5 +155,11 @@ public class TaskController {
     @GetMapping("/{taskId}/step-assignments")
     public ApiResponse<List<com.airport.ai.task.dto.TaskStepAssignmentView>> stepAssignments(@PathVariable Long taskId) {
         return ApiResponse.ok(taskService.listStepAssignments(taskId));
+    }
+
+    /** 查询该任务全过程中的规划模型调用明细（目标理解、计划生成、局部重规划） */
+    @GetMapping("/{taskId}/model-calls")
+    public ApiResponse<List<com.airport.ai.planning.PlanningModelCallLog>> modelCalls(@PathVariable Long taskId) {
+        return ApiResponse.ok(planningModelCallLogService == null ? List.of() : planningModelCallLogService.listByTask(taskId));
     }
 }

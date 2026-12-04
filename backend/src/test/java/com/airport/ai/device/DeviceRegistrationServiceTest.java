@@ -77,6 +77,7 @@ class DeviceRegistrationServiceTest {
 
     @Test void retryReusesTokenAndTakesExistingAgentOutOfSchedulingBeforeRestart() {
         Device d = device(true); d.setDeviceTokenCiphertext("encrypted");
+        when(credentials.hasUsableToken(d)).thenReturn(true);
         DeviceAgent agent = new DeviceAgent(); agent.setId(8L); agent.setOnlineStatus("ONLINE");
         when(agents.findByDeviceId(d.getId())).thenReturn(Optional.of(agent));
         when(agents.findByIdForUpdate(8L)).thenReturn(Optional.of(agent));
@@ -84,6 +85,67 @@ class DeviceRegistrationServiceTest {
         verify(credentials, never()).rotate(any());
         assertEquals("DISABLED", agent.getAgentStatus()); assertEquals("OFFLINE", agent.getOnlineStatus());
         verify(events).publishEvent(any(DeviceOnboardingRequestedEvent.class));
+    }
+
+    @Test void retryAutoReissuesWhenTokenCannotBeDecrypted() {
+        Device d = device(true); d.setDeviceStatus("ACTIVE"); d.setDeviceTokenCiphertext("stale-encrypted");
+        when(credentials.hasUsableToken(d)).thenReturn(false);
+        service.retry("AUTO_1", operator);
+        verify(credentials).rotate("AUTO_1");
+        verify(events).publishEvent(any(DeviceOnboardingRequestedEvent.class));
+    }
+
+    @Test void syncManagedSimulatorsHandlesReissueAndSkipsBusyRemoteAndAlive() {
+        when(simulators.isEnabled()).thenReturn(true);
+        when(credentials.isEncryptionKeyConfigured()).thenReturn(true);
+
+        Device idle = new Device(); idle.setId(1L); idle.setDeviceCode("SIM_IDLE");
+        idle.setIsSimulator(true); idle.setDeviceStatus("ACTIVE"); idle.setAccessEndpoint("http://127.0.0.1:18100");
+        when(simulators.isManagedEndpoint("http://127.0.0.1:18100")).thenReturn(true);
+        when(credentials.hasUsableToken(idle)).thenReturn(true);
+        when(mapper.findByDeviceCodeForUpdate("SIM_IDLE")).thenReturn(Optional.of(idle));
+
+        Device corrupt = new Device(); corrupt.setId(2L); corrupt.setDeviceCode("SIM_CORRUPT");
+        corrupt.setIsSimulator(true); corrupt.setDeviceStatus("ACTIVE"); corrupt.setAccessEndpoint("http://127.0.0.1:18101");
+        when(simulators.isManagedEndpoint("http://127.0.0.1:18101")).thenReturn(true);
+        when(credentials.hasUsableToken(corrupt)).thenReturn(false);
+        when(mapper.findByDeviceCodeForUpdate("SIM_CORRUPT")).thenReturn(Optional.of(corrupt));
+
+        Device busy = new Device(); busy.setId(3L); busy.setDeviceCode("SIM_BUSY");
+        busy.setIsSimulator(true); busy.setDeviceStatus("ACTIVE"); busy.setAccessEndpoint("http://127.0.0.1:18102");
+        when(simulators.isManagedEndpoint("http://127.0.0.1:18102")).thenReturn(true);
+        when(mapper.findByDeviceCodeForUpdate("SIM_BUSY")).thenReturn(Optional.of(busy));
+        DeviceAgent busyAgent = new DeviceAgent(); busyAgent.setId(30L); busyAgent.setCurrentTaskId(99L);
+        when(agents.findByDeviceId(3L)).thenReturn(Optional.of(busyAgent));
+
+        Device remote = new Device(); remote.setId(4L); remote.setDeviceCode("SIM_REMOTE");
+        remote.setIsSimulator(true); remote.setDeviceStatus("ACTIVE"); remote.setAccessEndpoint("http://10.0.0.5:8080");
+        when(simulators.isManagedEndpoint("http://10.0.0.5:8080")).thenReturn(false);
+
+        Device alive = new Device(); alive.setId(5L); alive.setDeviceCode("SIM_ALIVE");
+        alive.setIsSimulator(true); alive.setDeviceStatus("ACTIVE"); alive.setAccessEndpoint("http://127.0.0.1:18103");
+        when(simulators.isManagedEndpoint("http://127.0.0.1:18103")).thenReturn(true);
+        when(simulators.isAlive("SIM_ALIVE")).thenReturn(true);
+
+        when(mapper.findActiveSimulators()).thenReturn(java.util.List.of(idle, corrupt, busy, remote, alive));
+
+        var result = service.syncManagedSimulators(false, true, operator, "STARTUP_SELF_HEAL");
+        assertEquals(5, result.total());
+        assertEquals(2, result.queued());
+        assertEquals(1, result.reissued());
+        assertEquals(3, result.skipped());
+        verify(credentials, never()).rotate("SIM_IDLE");
+        verify(credentials).rotate("SIM_CORRUPT");
+        verify(credentials, never()).rotate("SIM_BUSY");
+        verify(events, times(2)).publishEvent(any(DeviceOnboardingRequestedEvent.class));
+    }
+
+    @Test void syncOnStartupSkipsGracefullyWhenEncryptionKeyMissing() {
+        when(simulators.isEnabled()).thenReturn(true);
+        when(credentials.isEncryptionKeyConfigured()).thenReturn(false);
+        var result = service.syncOnStartup(false);
+        assertEquals(0, result.total());
+        verifyNoInteractions(mapper, events);
     }
 
     @Test void concurrentOnboardingAndArchivedAgentAreRejected() {

@@ -84,7 +84,7 @@
     <a-modal v-model:open="versionsVisible" title="模板版本历史" :footer="null" width="760px">
       <a-table :dataSource="versions" :pagination="false" rowKey="templateVersion" size="small"
         :columns="[{ title: '版本', dataIndex: 'templateVersion' }, { title: '名称', dataIndex: 'templateName' },
-                   { title: '修改人', dataIndex: 'changedBy' }, { title: '时间', dataIndex: 'createdAt' }]" />
+                   { title: '修改人', dataIndex: 'changedBy' }, { title: '时间', dataIndex: 'createdAt', customRender: ({ text }) => formatDateTime(text) }]" />
     </a-modal>
 
     <a-modal
@@ -131,6 +131,7 @@ import {
 } from '../../api/devicetype'
 import { CAPABILITY_TYPES, capabilityLabel } from '../../constants/capability'
 import ParamTableEditor from '../../components/ParamTableEditor.vue'
+import { formatDateTime } from '../../utils/dateTime'
 
 const activeTab = ref('list')
 const capabilityOptions = CAPABILITY_TYPES

@@ -55,17 +55,22 @@ public class ExternalPlanningModelServiceImpl implements PlanningModelService {
             resp.setErrorMessage("规划模型服务地址未配置");
             return resp;
         }
+        long started = System.nanoTime();
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setBearerAuth(apiKey);
             headers.set("X-Request-ID", request.getRequestId());
             HttpEntity<PlanningRequest> entity = new HttpEntity<>(request, headers);
-            return restTemplate.exchange(endpoint, HttpMethod.POST, entity, PlanningResponse.class).getBody();
+            PlanningModelCallContext.recordRequest("EXTERNAL", endpoint, null, null);
+            PlanningResponse body = restTemplate.exchange(endpoint, HttpMethod.POST, entity, PlanningResponse.class).getBody();
+            PlanningModelCallContext.recordResponse(null, (System.nanoTime() - started) / 1_000_000, null, null);
+            return body;
         } catch (RestClientException ex) {
             // 超时/网络异常统一转失败结果，由调用方（任务规划模块）转5.4.6高风险基线降级，不在此处重试
             PlanningResponse resp = new PlanningResponse();
             resp.setResultCode("1003");
             resp.setErrorMessage("规划模型服务调用超时或不可用: " + ex.getMessage());
+            PlanningModelCallContext.recordFailure(null, (System.nanoTime() - started) / 1_000_000, "1003", resp.getErrorMessage());
             return resp;
         }
     }

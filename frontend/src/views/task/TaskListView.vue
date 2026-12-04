@@ -11,7 +11,7 @@
       <a-select v-model:value="filterTaskFamily" style="width: 180px" placeholder="按任务族筛选" allow-clear @change="onFilterChange">
         <a-select-option v-for="d in allTaskDefinitions" :key="d.definitionCode" :value="d.definitionCode">{{ d.taskName }}</a-select-option>
       </a-select>
-      <a-range-picker v-model:value="filterTimeRange" show-time format="YYYY-MM-DD HH:mm:ss" value-format="YYYY-MM-DDTHH:mm:ss" @change="onFilterChange" />
+      <a-range-picker v-model:value="filterTimeRange" format="YYYY-MM-DD" value-format="YYYY-MM-DD" @change="onFilterChange" />
       <a-button @click="onFilterChange">查询</a-button>
     </a-space>
 
@@ -161,7 +161,8 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { listTasks, submitTask, clarifyTask, cancelTask, getMapLayout } from '../../api/task'
-import { todayRange, shouldDefaultToToday, buildListParams, formatLocal, statusTagColor, rowClassName } from '../../utils/taskListView'
+import { recentDaysRange, shouldDefaultToToday, buildListParams, formatDateOnly, statusTagColor, rowClassName } from '../../utils/taskListView'
+import { formatDateTime } from '../../utils/dateTime'
 import { dynamicSceneFields, initialSceneValues, validateSceneValues, buildSceneParams } from '../../utils/sceneParams'
 import { DEFAULT_TERMINAL_POIS, POI_CATEGORIES, poiIcon } from '../../utils/terminalMap'
 import { listTaskDefinitions } from '../../api/taskDefinition'
@@ -173,9 +174,9 @@ const filterStatus = ref(route.query.status)
 const filterTaskCode = ref('')
 const filterTaskFamily = ref(undefined)
 const filterGoalKeyword = ref(route.query.goalKeyword || '')
-// 默认只看今日任务；带条件从总览跳转进来时不叠加，否则会过滤掉要看的历史任务（DEF-S3-006）
+// 默认显示过去7天内的所有记录；带条件从总览跳转进来时不叠加，否则会过滤掉要看的历史任务（DEF-S3-006）
 // 范围选择器按字符串取值（valueFormat），不引入额外的日期库
-const filterTimeRange = ref(shouldDefaultToToday(route.query) ? todayRange().map(formatLocal) : [])
+const filterTimeRange = ref(shouldDefaultToToday(route.query) ? recentDaysRange(7).map(formatDateOnly) : [])
 const form = reactive({ taskGoal: '', taskFamily: undefined })
 const taskGoalInputRef = ref(null)
 const mapPois = ref([])
@@ -329,7 +330,7 @@ const columns = [
   { title: '任务目标', dataIndex: 'taskGoal' },
   { title: '任务族', dataIndex: 'taskFamily' },
   { title: '状态', key: 'status' },
-  { title: '创建时间', dataIndex: 'createdAt' },
+  { title: '创建时间', dataIndex: 'createdAt', customRender: ({ text }) => formatDateTime(text) },
   { title: '操作', key: 'action' }
 ]
 

@@ -95,11 +95,13 @@ public class MoonshotChatClient implements PlanningChatClient {
             throw CallFailure.unavailable("1004", "Kimi 密钥或模型名称未配置");
         }
         long started = System.nanoTime();
+        String responseBody = null;
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", currentModel);
             String userContent = mapper.writeValueAsString(input);
             userContent = com.airport.ai.task.SceneParamsPrivacyGuard.sanitizeText(userContent);
+            PlanningModelCallContext.recordRequest("PRIMARY", currentModel, instruction, userContent);
             body.put("messages", List.of(Map.of("role", "system", "content", instruction),
                     Map.of("role", "user", "content", userContent)));
             body.put("response_format", Map.of("type", "json_object"));
@@ -116,11 +118,14 @@ public class MoonshotChatClient implements PlanningChatClient {
                     .build();
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            responseBody = response.body();
             if (response.statusCode() != 200) {
                 // Do not pass raw upstream bodies or exception text into user-facing task events.
-                throw CallFailure.unavailable("1003", "Kimi 调用失败，HTTP " + response.statusCode());
+                CallFailure fail = CallFailure.unavailable("1003", "Kimi 调用失败，HTTP " + response.statusCode());
+                PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, fail.code(), fail.getMessage());
+                throw fail;
             }
-            JsonNode envelope = readObject(response.body());
+            JsonNode envelope = readObject(responseBody);
             JsonNode choices = envelope.path("choices");
             if (!choices.isArray() || choices.size() != 1
                     || !"stop".equals(choices.get(0).path("finish_reason").asText())) {
@@ -131,21 +136,28 @@ public class MoonshotChatClient implements PlanningChatClient {
                 throw new CallFailure("1002", "Kimi 未返回 JSON 内容");
             }
             JsonNode result = readObject(content.asText());
+            long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+            int inTokens = envelope.path("usage").path("prompt_tokens").asInt();
+            int outTokens = envelope.path("usage").path("completion_tokens").asInt();
+            PlanningModelCallContext.recordResponse(content.asText(), elapsedMs, inTokens, outTokens);
             LOG.info("Kimi model={} elapsedMs={} inputTokens={} outputTokens={}", currentModel,
-                    (System.nanoTime() - started) / 1_000_000,
-                    envelope.path("usage").path("prompt_tokens").asInt(),
-                    envelope.path("usage").path("completion_tokens").asInt());
+                    elapsedMs, inTokens, outTokens);
             return result;
         } catch (CallFailure ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, ex.code(), ex.getMessage());
             throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "Kimi 调用已中断");
             throw new CallFailure("1003", "Kimi 调用已中断");
         } catch (java.net.http.HttpTimeoutException ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "Kimi 调用超时");
             throw CallFailure.unavailable("1003", "Kimi 调用超时");
         } catch (JsonProcessingException ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1002", "Kimi 返回内容不是有效 JSON");
             throw new CallFailure("1002", "Kimi 返回内容不是有效 JSON");
         } catch (IOException ex) {
+            PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "Kimi 网络连接异常");
             throw CallFailure.unavailable("1003", "Kimi 网络连接异常");
         }
     }

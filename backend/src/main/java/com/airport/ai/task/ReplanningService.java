@@ -61,6 +61,8 @@ public class ReplanningService {
     private final TaskExecutionOrchestrator taskExecutionOrchestrator;
     private final TaskEventService taskEventService;
     private final BaselineTemplateService baselineTemplateService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.airport.ai.planning.PlanningModelCallLogService planningModelCallLogService;
 
     public ReplanningService(TaskMapper taskMapper,
                               PlanVersionMapper planVersionMapper,
@@ -195,26 +197,43 @@ public class ReplanningService {
         task.setReplanningReason(reason);
         taskMapper.update(task);
 
-        PlanningResponse response;
-        try {
-            response = planningModelService.generatePlan(request);
-        } catch (Exception e) {
-            response = null;
+        PlanningResponse response = null;
+        Throwable callException = null;
+        long callStarted = System.nanoTime();
+        Long replanCallLogId = null;
+        try (com.airport.ai.planning.PlanningModelCallContext.Scope scope = com.airport.ai.planning.PlanningModelCallContext.open()) {
+            try {
+                response = planningModelService.generatePlan(request);
+            } catch (Exception e) {
+                callException = e;
+                response = null;
+            }
+            if (planningModelCallLogService != null) {
+                replanCallLogId = planningModelCallLogService.recordPlanning(
+                        taskId, task.getTaskCode(), com.airport.ai.planning.PlanningModelCallLog.CALL_TYPE_REPLANNING,
+                        request, response, callException, scope.draft(), (System.nanoTime() - callStarted) / 1_000_000);
+            }
         }
 
         // 异常路径4a：规划请求超时或模型不可用
         if (response == null || !response.isSuccess()) {
-            taskEventService.append(taskId, "REPLAN_FAILED", "SYSTEM", "ERR_REPLANNING_MODEL_FAILED",
+            com.airport.ai.event.TaskEvent failEv = taskEventService.append(taskId, "REPLAN_FAILED", "SYSTEM", "ERR_REPLANNING_MODEL_FAILED",
                     "局部重新规划调用模型失败: " + (response == null ? "响应为空" : response.getErrorMessage()));
+            if (planningModelCallLogService != null && replanCallLogId != null && failEv != null) {
+                planningModelCallLogService.bindTaskEvent(replanCallLogId, failEv.getId());
+            }
             toPendingManual(task, failedStepSeq, "ERR_REPLANNING_MODEL_FAILED", "局部重新规划失败：规划模型服务不可用或超时");
             return null;
         }
 
         List<Map<String, Object>> newTailSteps = response.getPlanSteps();
         if (newTailSteps == null || newTailSteps.isEmpty() || PlanStepRules.executableCount(newTailSteps) > remainingQuota) {
-            taskEventService.append(taskId, "REPLAN_FAILED", "SYSTEM", "ERR_STEP_LIMIT_EXCEEDED",
+            com.airport.ai.event.TaskEvent limitEv = taskEventService.append(taskId, "REPLAN_FAILED", "SYSTEM", "ERR_STEP_LIMIT_EXCEEDED",
                     "新计划替换的可执行步骤数" + PlanStepRules.executableCount(newTailSteps) + "超过剩余额度" + remainingQuota + "或为空（已完成"
                             + completedSteps.size() + "步，条件节点不计数、分支动作计数）");
+            if (planningModelCallLogService != null && replanCallLogId != null && limitEv != null) {
+                planningModelCallLogService.bindTaskEvent(replanCallLogId, limitEv.getId());
+            }
             toPendingManual(task, failedStepSeq, "ERR_STEP_LIMIT_EXCEEDED", "局部重新规划失败：新计划步骤数超过剩余额度");
             return null;
         }
@@ -283,15 +302,21 @@ public class ReplanningService {
                 }
                 summary.append("]");
             }
-            taskEventService.append(taskId, "REPLAN_FAILED", "SYSTEM", primaryReason, summary.toString());
+            com.airport.ai.event.TaskEvent failValEv = taskEventService.append(taskId, "REPLAN_FAILED", "SYSTEM", primaryReason, summary.toString());
+            if (planningModelCallLogService != null && replanCallLogId != null && failValEv != null) {
+                planningModelCallLogService.bindTaskEvent(replanCallLogId, failValEv.getId());
+            }
             toPendingManual(task, failedStepSeq, primaryReason, "局部重新规划失败：新计划版本三类校验未通过: " + primaryReason);
             return null;
         }
 
         newVersion.setFrozenAt(LocalDateTime.now());
         planVersionMapper.update(newVersion);
-        taskEventService.append(taskId, "PLAN_VALIDATED", "SYSTEM", null,
+        com.airport.ai.event.TaskEvent passValEv = taskEventService.append(taskId, "PLAN_VALIDATED", "SYSTEM", null,
                 "重新规划后新计划版本" + newVersion.getVersionNo() + "三类校验全部通过，已冻结");
+        if (planningModelCallLogService != null && replanCallLogId != null && passValEv != null) {
+            planningModelCallLogService.bindTaskEvent(replanCallLogId, passValEv.getId());
+        }
 
         // 5.4.5：新版本仍须过监督判定，判高风险则按5.4.6自动基线降级（业务规则9）
         int minCandidateCount = actionTail.stream().map(step -> String.valueOf(step.get("capabilityType"))).distinct()

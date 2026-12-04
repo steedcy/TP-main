@@ -59,6 +59,8 @@ public class TaskService {
     private TerminalMapMapper terminalMapMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TaskExecutionOrchestrator taskExecutionOrchestrator;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.airport.ai.planning.PlanningModelCallLogService planningModelCallLogService;
 
     @Autowired
     public TaskService(TaskMapper taskMapper,
@@ -667,19 +669,32 @@ public class TaskService {
             request.setClarificationAnswers(clarificationAnswers);
         }
 
-        GoalUnderstandingResponse response;
-        try {
-            response = goalUnderstandingService.understand(request);
-        } catch (RuntimeException ex) {
+        GoalUnderstandingResponse response = null;
+        Throwable callException = null;
+        long callStarted = System.nanoTime();
+        Long callLogId = null;
+        try (com.airport.ai.planning.PlanningModelCallContext.Scope scope = com.airport.ai.planning.PlanningModelCallContext.open()) {
+            try {
+                response = goalUnderstandingService.understand(request);
+            } catch (RuntimeException ex) {
+                callException = ex;
+            }
+            if (planningModelCallLogService != null) {
+                callLogId = planningModelCallLogService.recordGoalUnderstanding(
+                        task.getId(), task.getTaskCode(), request, response, callException,
+                        scope.draft(), (System.nanoTime() - callStarted) / 1_000_000);
+            }
+        }
+        if (callException != null) {
             // 外部服务连接失败、客户端超时或适配器异常都必须进入同一安全降级闸门，
             // 不能让异常绕过任务持久化并直接变成 HTTP 5xx。
-            handleGoalUnderstandingFailure(task, "目标理解服务调用异常: " + safeExceptionMessage(ex));
+            handleGoalUnderstandingFailure(task, "目标理解服务调用异常: " + safeExceptionMessage((RuntimeException) callException), callLogId);
             return;
         }
 
         if (response == null || !response.isSuccess()) {
             String message = response == null ? "目标理解服务返回空响应" : response.getErrorMessage();
-            handleGoalUnderstandingFailure(task, "目标理解调用规划模型服务失败: " + safeText(message));
+            handleGoalUnderstandingFailure(task, "目标理解调用规划模型服务失败: " + safeText(message), callLogId);
             return;
         }
 
@@ -690,8 +705,9 @@ public class TaskService {
                     + String.join("、", taskDefinitionService.listEnabledTaskNames()));
             task.setUpdatedAt(LocalDateTime.now());
             taskMapper.update(task);
-            taskEventService.append(task.getId(), "GOAL_CLARIFIED", "SYSTEM", "ERR_GOAL_UNRELATED",
+            com.airport.ai.event.TaskEvent unrelatedEvent = taskEventService.append(task.getId(), "GOAL_CLARIFIED", "SYSTEM", "ERR_GOAL_UNRELATED",
                     task.getFailureReason());
+            bindModelCallEvent(callLogId, unrelatedEvent);
             throw new BusinessException(ErrorCode.GOAL_UNRELATED_TO_ANY_FAMILY, task.getFailureReason());
         }
 
@@ -745,8 +761,9 @@ public class TaskService {
         if (infoComplete) {
             task.setMissingInfoQuestions(null);
             taskMapper.update(task);
-            taskEventService.append(task.getId(), "GOAL_CLARIFIED", "SYSTEM", null,
+            com.airport.ai.event.TaskEvent clarifiedEv = taskEventService.append(task.getId(), "GOAL_CLARIFIED", "SYSTEM", null,
                     "目标理解完成，关键信息已完整，进入规划上下文构建");
+            bindModelCallEvent(callLogId, clarifiedEv);
             taskPlanningOrchestrator.advance(task.getId());
         } else {
             // 业务规则4：信息补充完成前不得进入计划生成，任务停留在PLANNING
@@ -756,9 +773,10 @@ public class TaskService {
                 task.setFailureReason("三轮信息补充后仍缺少关键信息，需人工处理");
             }
             taskMapper.update(task);
-            taskEventService.append(task.getId(), "GOAL_CLARIFIED", "SYSTEM", "INFO_INCOMPLETE",
+            com.airport.ai.event.TaskEvent incompleteEv = taskEventService.append(task.getId(), "GOAL_CLARIFIED", "SYSTEM", "INFO_INCOMPLETE",
                     "目标理解发现信息缺失，已补充" + (clarificationAnswers == null ? 0 : clarificationAnswers.size())
                             + "轮，待补充问题: " + questions);
+            bindModelCallEvent(callLogId, incompleteEv);
             if (task.getStatus() == TaskStatus.PENDING_MANUAL) {
                 taskEventService.append(task.getId(), "TASK_PENDING_MANUAL", "SYSTEM", "INFO_INCOMPLETE",
                         task.getFailureReason());
@@ -845,10 +863,17 @@ public class TaskService {
      * 先记录原目标与异常原因，再经过已校验基线闸门；无可用基线时由闸门转 PENDING_MANUAL。
      * 该路径故意不抛出 4113，提交接口必须返回已持久化任务，而不是以 HTTP 503 结束。
      */
-    private void handleGoalUnderstandingFailure(Task task, String reason) {
+    private void bindModelCallEvent(Long callLogId, com.airport.ai.event.TaskEvent event) {
+        if (planningModelCallLogService != null && callLogId != null && event != null && event.getId() != null) {
+            planningModelCallLogService.bindTaskEvent(callLogId, event.getId());
+        }
+    }
+
+    private void handleGoalUnderstandingFailure(Task task, String reason, Long callLogId) {
         String safeReason = safeText(reason);
-        taskEventService.append(task.getId(), "GOAL_UNDERSTANDING_FAILED", "SYSTEM",
+        com.airport.ai.event.TaskEvent failEv = taskEventService.append(task.getId(), "GOAL_UNDERSTANDING_FAILED", "SYSTEM",
                 "ERR_GOAL_UNDERSTANDING_TIMEOUT", safeReason);
+        bindModelCallEvent(callLogId, failEv);
 
         Map<String, Object> audit = new LinkedHashMap<>();
         audit.put("taskId", task.getId());

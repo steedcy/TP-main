@@ -18,6 +18,13 @@ public class DeviceOnboardingWorker {
     private final DeviceCredentialService credentials;
     private final ManagedSimulatorService simulators;
     private final ExecutorService executor;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private DeviceRegistrationService registrationService;
+    @org.springframework.beans.factory.annotation.Value("${app.device.simulator-auto-sync-on-startup:true}")
+    private boolean autoSyncOnStartup = true;
+    @org.springframework.beans.factory.annotation.Value("${app.device.simulator-reissue-token-on-startup:false}")
+    private boolean reissueTokenOnStartup = false;
 
     public DeviceOnboardingWorker(DeviceService devices, DeviceMapper mapper, DeviceAgentMapper agents,
             DeviceCredentialService credentials, ManagedSimulatorService simulators) {
@@ -46,6 +53,9 @@ public class DeviceOnboardingWorker {
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public void recoverInterrupted() {
         mapper.failInterruptedOnboarding();
+        if (autoSyncOnStartup && registrationService != null) {
+            registrationService.syncOnStartup(reissueTokenOnStartup);
+        }
     }
 
     void onboard(DeviceOnboardingRequestedEvent event) {

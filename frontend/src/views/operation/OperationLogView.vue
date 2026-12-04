@@ -9,7 +9,7 @@
         <a-select-option value="SUCCESS">成功</a-select-option>
         <a-select-option value="FAILED">失败</a-select-option>
       </a-select>
-      <a-range-picker v-model:value="timeRange" show-time format="YYYY-MM-DD HH:mm:ss" @change="fetchList" />
+      <a-range-picker v-model:value="timeRange" format="YYYY-MM-DD" @change="fetchList" />
       <a-button type="primary" @click="fetchList">查询</a-button>
     </a-space>
 
@@ -32,7 +32,7 @@
     <!-- 对应5.7.2界面元素"详情"：变更前后关键字段摘要，凭据类字段已由后端掩码，不提供原值查看入口 -->
     <a-modal v-model:open="detailVisible" title="操作详情" :footer="null">
       <a-descriptions bordered :column="1" size="small" v-if="detailRecord">
-        <a-descriptions-item label="操作时间">{{ detailRecord.createdAt }}</a-descriptions-item>
+        <a-descriptions-item label="操作时间">{{ formatDateTime(detailRecord.createdAt) }}</a-descriptions-item>
         <a-descriptions-item label="操作人">{{ detailRecord.username }}（{{ detailRecord.role }}）</a-descriptions-item>
         <a-descriptions-item label="操作类型">{{ typeLabel(detailRecord.operationType) }}</a-descriptions-item>
         <a-descriptions-item label="操作对象">{{ detailRecord.operationTarget || '—' }}</a-descriptions-item>
@@ -49,6 +49,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { listOperationLogs } from '../../api/operation'
+import { formatDateTime } from '../../utils/dateTime'
 
 const list = ref([])
 const filters = reactive({ username: '', operationType: undefined, operationResult: undefined })
@@ -95,7 +96,7 @@ const operationTypeOptions = [
 ]
 
 const columns = [
-  { title: '操作时间', dataIndex: 'createdAt' },
+  { title: '操作时间', dataIndex: 'createdAt', customRender: ({ text }) => formatDateTime(text) },
   { title: '操作账号', dataIndex: 'username' },
   { title: '角色', dataIndex: 'role' },
   { title: '操作类型', dataIndex: 'operationType' },
@@ -132,8 +133,8 @@ async function fetchList() {
     size: pagination.pageSize
   }
   if (timeRange.value?.length === 2) {
-    params.startTime = timeRange.value[0].format('YYYY-MM-DDTHH:mm:ss')
-    params.endTime = timeRange.value[1].format('YYYY-MM-DDTHH:mm:ss')
+    params.startTime = timeRange.value[0].startOf('day').format('YYYY-MM-DDTHH:mm:ss')
+    params.endTime = timeRange.value[1].endOf('day').format('YYYY-MM-DDTHH:mm:ss')
   }
   const resp = await listOperationLogs(params)
   list.value = resp.data.content || resp.data

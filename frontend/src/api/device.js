@@ -29,6 +29,10 @@ export function rotateDeviceToken(deviceCode) {
   return request.post(`/devices/${deviceCode}/device-token/rotate`)
 }
 
+export function syncSimulatorTokens(data = { reissueTokens: true, skipAlive: false }) {
+  return request.post('/devices/simulators/sync-tokens', data)
+}
+
 export function updateDeviceStatus(deviceCode, status) {
   return request.post(`/devices/${deviceCode}/status`, { status })
 }

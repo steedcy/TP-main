@@ -34,11 +34,21 @@
     <a-card title="规划依据（上下文快照）" style="margin-top: 16px" v-if="contextSnapshots.length">
       <a-collapse>
         <a-collapse-panel v-for="snap in contextSnapshots" :key="snap.id"
-                           :header="`${snap.snapshotCode} - 生成时间: ${snap.generatedAt}`">
+                           :header="`${snap.snapshotCode} - 生成时间: ${formatDateTime(snap.generatedAt)}`">
           <p><b>能力覆盖：</b>{{ formatCapabilityCoverage(snap.capabilityCoverage) }}</p>
-          <p><b>参与规划的代理：</b></p>
-          <pre>{{ JSON.stringify(formatSnapshotAgents(snap.agents), null, 2) }}</pre>
-          <p v-if="snap.failedAgentCodes?.length"><b>查询失败的代理：</b>{{ snap.failedAgentCodes.join('，') }}</p>
+          <p><b>参与规划的代理（{{ formatSnapshotAgents(snap.agents).length }}）：</b></p>
+          <a-table v-if="formatSnapshotAgents(snap.agents).length"
+                   :dataSource="formatSnapshotAgents(snap.agents)"
+                   :columns="snapshotAgentColumns"
+                   :pagination="false"
+                   size="small"
+                   rowKey="agentId"
+                   bordered
+                   style="margin-bottom: 10px" />
+          <a-empty v-else description="暂无参与规划的代理" style="margin: 8px 0" />
+          <p v-if="formatFailedAgentCodes(snap.failedAgentCodes).length">
+            <b>查询失败的代理：</b>{{ formatFailedAgentCodes(snap.failedAgentCodes).join('，') }}
+          </p>
         </a-collapse-panel>
       </a-collapse>
     </a-card>
@@ -52,7 +62,7 @@
             <a-descriptions-item label="结构校验">{{ checkLabel(pv.structureCheckResult) }}</a-descriptions-item>
             <a-descriptions-item label="能力校验">{{ checkLabel(pv.capabilityCheckResult) }}</a-descriptions-item>
             <a-descriptions-item label="约束校验">{{ checkLabel(pv.constraintCheckResult) }}</a-descriptions-item>
-            <a-descriptions-item label="冻结时间">{{ pv.frozenAt || '未冻结' }}</a-descriptions-item>
+            <a-descriptions-item label="冻结时间">{{ formatDateTime(pv.frozenAt, '未冻结') }}</a-descriptions-item>
             <a-descriptions-item label="风险等级" v-if="pv.riskLevel">{{ pv.riskLevel }}</a-descriptions-item>
             <a-descriptions-item label="推荐处置" v-if="pv.riskLevel">{{ recommendedActionText(pv) }}</a-descriptions-item>
             <a-descriptions-item label="风险原因" v-if="pv.riskReasonCode">{{ pv.riskReasonCode }}</a-descriptions-item>
@@ -250,11 +260,78 @@
     <a-card title="事件时间线（只读，事件仅可追加不可修改删除，对应5.7.1）" style="margin-top: 16px">
       <a-timeline>
         <a-timeline-item v-for="e in events" :key="e.id">
-          {{ e.occurredAt }} - <b>{{ translateEventType(e.eventType) }}</b>
-          <span v-if="e.reasonCode" style="margin-left: 6px; color: #fa8c16">（原因：{{ translateEventReasonCode(e.reasonCode) }}）</span>
-          <span v-if="e.detailSummary">：{{ replaceDeviceCodesInText(e.detailSummary) }}</span>
+          <div>
+            {{ formatDateTime(e.occurredAt) }} - <b>{{ translateEventType(e.eventType) }}</b>
+            <span v-if="e.reasonCode" style="margin-left: 6px; color: #fa8c16">（原因：{{ translateEventReasonCode(e.reasonCode) }}）</span>
+            <span v-if="e.detailSummary">：{{ replaceDeviceCodesInText(e.detailSummary) }}</span>
+          </div>
+          <div
+            v-for="call in eventModelCalls(e.id)"
+            :key="call.id"
+            style="margin-top: 8px; padding: 8px 12px; background: #f8fafc; border: 1px solid #e6f4ff; border-radius: 6px"
+            data-testid="timeline-model-call-card"
+          >
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px">
+              <div>
+                <a-tag :color="callTypeColor(call.callType)">{{ callTypeLabel(call.callType) }}</a-tag>
+                <a-tag :color="call.status === 'SUCCESS' ? 'green' : 'red'">
+                  {{ call.status === 'SUCCESS' ? '模型调用成功' : '模型调用失败' }}
+                </a-tag>
+                <span style="color: #262626; font-weight: 500">{{ call.modelName || '外部模型' }}</span>
+                <span v-if="call.elapsedMs != null" style="margin-left: 10px; color: #595959; font-size: 12px">
+                  耗时 {{ call.elapsedMs }} ms
+                </span>
+                <span v-if="call.inputTokens != null || call.outputTokens != null" style="margin-left: 10px; color: #595959; font-size: 12px">
+                  Token：入 {{ call.inputTokens ?? 0 }} / 出 {{ call.outputTokens ?? 0 }} / 总 {{ call.totalTokens ?? ((call.inputTokens || 0) + (call.outputTokens || 0)) }}
+                </span>
+              </div>
+              <a-button
+                type="link"
+                size="small"
+                style="padding: 0"
+                @click="toggleModelCallExpand(call.id)"
+                data-testid="toggle-model-call-detail"
+              >
+                {{ expandedModelCallIds[call.id] ? '收起模型输入输出明细' : '展开模型输入输出明细' }}
+              </a-button>
+            </div>
+            <div v-if="call.planRationale" style="margin-top: 4px; font-size: 12px; color: #595959">
+              <b>规划理由：</b>{{ call.planRationale }}
+            </div>
+            <div v-if="call.errorMessage && call.status !== 'SUCCESS'" style="margin-top: 4px; font-size: 12px; color: #cf1322">
+              <b>错误信息：</b>{{ call.errorMessage }}
+            </div>
+            <div v-if="expandedModelCallIds[call.id]" style="margin-top: 10px">
+              <ModelCallDetailView :record="call" />
+            </div>
+          </div>
         </a-timeline-item>
       </a-timeline>
+      <div v-if="unmatchedModelCalls.length" style="margin-top: 12px">
+        <a-divider orientation="left" style="font-size: 13px">其他模型调用记录</a-divider>
+        <div
+          v-for="call in unmatchedModelCalls"
+          :key="call.id"
+          style="margin-top: 8px; padding: 8px 12px; background: #f8fafc; border: 1px solid #e6f4ff; border-radius: 6px"
+        >
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px">
+            <div>
+              <a-tag :color="callTypeColor(call.callType)">{{ callTypeLabel(call.callType) }}</a-tag>
+              <a-tag :color="call.status === 'SUCCESS' ? 'green' : 'red'">
+                {{ call.status === 'SUCCESS' ? '模型调用成功' : '模型调用失败' }}
+              </a-tag>
+              <span>{{ call.modelName || '外部模型' }}</span>
+              <span v-if="call.elapsedMs != null" style="margin-left: 10px; color: #595959; font-size: 12px">耗时 {{ call.elapsedMs }} ms</span>
+            </div>
+            <a-button type="link" size="small" style="padding: 0" @click="toggleModelCallExpand(call.id)">
+              {{ expandedModelCallIds[call.id] ? '收起明细' : '展开明细' }}
+            </a-button>
+          </div>
+          <div v-if="expandedModelCallIds[call.id]" style="margin-top: 10px">
+            <ModelCallDetailView :record="call" />
+          </div>
+        </div>
+      </div>
     </a-card>
 
     <a-card title="待人工处理" v-if="isOperator && task.status === 'PENDING_MANUAL'" style="margin-top: 16px">
@@ -410,7 +487,9 @@ import {
 } from '../../constants/taskDisplay'
 import { listTaskDefinitions } from '../../api/taskDefinition'
 import request from '../../api/request'
-import { getTask, getTaskEvents, getPlanVersions, getContextSnapshots, getStepAssignments, clarifyTask, manualAction, terminateTask, getMapLayout } from '../../api/task'
+import { getTask, getTaskEvents, getPlanVersions, getContextSnapshots, getStepAssignments, getTaskModelCalls, clarifyTask, manualAction, terminateTask, getMapLayout } from '../../api/task'
+import ModelCallDetailView from '../../components/ModelCallDetailView.vue'
+import { formatDateTime } from '../../utils/dateTime'
 
 const authStore = useAuthStore()
 const isOperator = computed(() => authStore.role === 'OPERATOR')
@@ -419,7 +498,70 @@ const router = useRouter()
 const taskId = route.params.taskId
 const task = ref(null)
 const events = ref([])
+const modelCalls = ref([])
+const expandedModelCallIds = ref({})
 const planVersions = ref([])
+
+function toggleModelCallExpand(id) {
+  expandedModelCallIds.value = {
+    ...expandedModelCallIds.value,
+    [id]: !expandedModelCallIds.value[id]
+  }
+}
+
+function callTypeLabel(type) {
+  if (type === 'GOAL_UNDERSTANDING') return '目标理解'
+  if (type === 'PLAN_GENERATION') return '计划生成'
+  if (type === 'REPLANNING') return '局部重规划'
+  return type || '模型调用'
+}
+
+function callTypeColor(type) {
+  if (type === 'GOAL_UNDERSTANDING') return 'blue'
+  if (type === 'PLAN_GENERATION') return 'geekblue'
+  if (type === 'REPLANNING') return 'orange'
+  return 'default'
+}
+
+const modelCallEventMapping = computed(() => {
+  const byEvent = {}
+  const unmatched = []
+  const eventList = events.value || []
+  const eventIdSet = new Set(eventList.map(e => e.id))
+  const usedFallbackEvents = new Set()
+
+  const matchTypesFor = (callType) => {
+    if (callType === 'GOAL_UNDERSTANDING') return ['GOAL_CLARIFIED', 'GOAL_UNDERSTANDING_FAILED']
+    if (callType === 'PLAN_GENERATION') return ['PLAN_GENERATED', 'PLAN_VALIDATED']
+    if (callType === 'REPLANNING') return ['REPLAN_FAILED', 'PLAN_VALIDATED', 'REPLANNING_TRIGGERED']
+    return []
+  }
+
+  for (const call of (modelCalls.value || [])) {
+    let targetEventId = call.taskEventId && eventIdSet.has(call.taskEventId) ? call.taskEventId : null
+    if (!targetEventId) {
+      const allowedTypes = matchTypesFor(call.callType)
+      const fallback = eventList.find(ev => allowedTypes.includes(ev.eventType) && !usedFallbackEvents.has(ev.id))
+      if (fallback) {
+        targetEventId = fallback.id
+        usedFallbackEvents.add(fallback.id)
+      }
+    }
+    if (targetEventId) {
+      if (!byEvent[targetEventId]) byEvent[targetEventId] = []
+      byEvent[targetEventId].push(call)
+    } else {
+      unmatched.push(call)
+    }
+  }
+  return { byEvent, unmatched }
+})
+
+function eventModelCalls(eventId) {
+  return modelCallEventMapping.value.byEvent[eventId] || []
+}
+
+const unmatchedModelCalls = computed(() => modelCallEventMapping.value.unmatched)
 const activePlanTab = ref(1)
 function priorPlanVersion(pv) {
   if (!planVersions.value || planVersions.value.length <= 1) return null
@@ -613,8 +755,8 @@ const stepAssignmentColumns = [
   { title: '重试次数', dataIndex: 'retryCount' },
   { title: '执行结果', dataIndex: 'executionResult' },
   { title: '承接响应时间', dataIndex: 'acceptanceResponseTime' },
-  { title: '下发时间', dataIndex: 'dispatchedAt' },
-  { title: '反馈时间', dataIndex: 'feedbackAt' }
+  { title: '下发时间', dataIndex: 'dispatchedAt', customRender: ({ text }) => formatDateTime(text) },
+  { title: '反馈时间', dataIndex: 'feedbackAt', customRender: ({ text }) => formatDateTime(text) }
 ]
 
 function formatAcceptanceTime(record) {
@@ -654,21 +796,58 @@ function statusLabel(status) {
 function sourceLabel(source) {
   return source === 'BASELINE_TEMPLATE' ? '基线模板' : '自主规划'
 }
+function parseSnapshotJson(val, fallback) {
+  if (val == null || val === '') return fallback
+  if (typeof val === 'string') {
+    try { return JSON.parse(val) } catch { return fallback }
+  }
+  return val
+}
 function formatCapabilityCoverage(coverage) {
-  if (!coverage) return '—'
-  const available = (coverage.available || []).map(capabilityLabel).join('、') || '无'
-  const missing = (coverage.missing || []).map(capabilityLabel).join('、') || '无'
+  const parsed = parseSnapshotJson(coverage, null)
+  if (!parsed || typeof parsed !== 'object') return '—'
+  const available = (parsed.available || []).map(capabilityLabel).join('、') || '无'
+  const missing = (parsed.missing || []).map(capabilityLabel).join('、') || '无'
   return `可用：${available}；缺失：${missing}`
 }
+const snapshotAgentColumns = [
+  { title: '代理编号', dataIndex: 'agentId', width: 150 },
+  { title: '设备编号', dataIndex: 'deviceCode', width: 140 },
+  { title: '设备类型', dataIndex: 'deviceTypeText', width: 140 },
+  { title: '在线状态', dataIndex: 'onlineStatusText', width: 90 },
+  { title: '负载', dataIndex: 'workloadText', width: 80 },
+  { title: '位置', dataIndex: 'locationText', width: 140 },
+  { title: '具备能力', dataIndex: 'capabilitiesText' }
+]
 function formatSnapshotAgents(agents) {
-  if (!Array.isArray(agents)) return agents
-  return agents.map((agent) => ({
-    ...agent,
-    capabilities: Array.isArray(agent.capabilities) ? agent.capabilities.map(capabilityLabel) : agent.capabilities,
-    capabilitySchemas: Array.isArray(agent.capabilitySchemas)
-      ? agent.capabilitySchemas.map((s) => ({ ...s, capabilityType: capabilityLabel(s.capabilityType) }))
-      : agent.capabilitySchemas
-  }))
+  const list = parseSnapshotJson(agents, [])
+  if (!Array.isArray(list)) return []
+  return list.map((agent) => {
+    const caps = Array.isArray(agent.capabilities) ? agent.capabilities.map(capabilityLabel) : []
+    const loc = agent.location
+    const locationText = loc
+      ? [loc.zone, (loc.x != null && loc.y != null) ? `(${loc.x}, ${loc.y})` : ''].filter(Boolean).join(' ')
+      : '—'
+    const onlineStatusText = agent.onlineStatus === 'ONLINE' ? '在线' : (agent.onlineStatus || '—')
+    const workloadMap = { IDLE: '空闲', BUSY: '忙碌', EXECUTING: '执行中' }
+    const workloadText = workloadMap[agent.workload] || agent.workload || '—'
+    return {
+      ...agent,
+      deviceTypeText: agent.simulatedDeviceType || agent.deviceTypeCode || '—',
+      onlineStatusText,
+      workloadText,
+      locationText: locationText || '—',
+      capabilities: caps,
+      capabilitiesText: caps.length ? caps.join('、') : '—',
+      capabilitySchemas: Array.isArray(agent.capabilitySchemas)
+        ? agent.capabilitySchemas.map((s) => ({ ...s, capabilityType: capabilityLabel(s.capabilityType) }))
+        : agent.capabilitySchemas
+    }
+  })
+}
+function formatFailedAgentCodes(failed) {
+  const list = parseSnapshotJson(failed, [])
+  return Array.isArray(list) ? list : []
 }
 function recommendedActionText(pv) {
   const action = pv?.recommendedAction || (pv?.riskLevel === 'LOW' ? 'AUTO_EXECUTE' : pv?.riskLevel === 'HIGH' ? 'BASELINE_DOWNGRADE' : 'MANUAL_HANDLING')
@@ -718,7 +897,7 @@ function flightAssignmentSummary(assignment) {
   const responseTime = Number.isFinite(started) && Number.isFinite(ended)
     ? `，响应时长 ${Math.max(0, ((ended - started) / 1000)).toFixed(1)} 秒` : ''
   return `${resolveDeviceName(assignment.deviceAgentCode) || '未分配'}：${stepStatusLabel(assignment.stepStatus)}`
-    + `${assignment.feedbackAt ? `，完成时间 ${assignment.feedbackAt}${responseTime}` : ''}`
+    + `${assignment.feedbackAt ? `，完成时间 ${formatDateTime(assignment.feedbackAt)}${responseTime}` : ''}`
 }
 
 // 详情不存在（404，如已归档或编号错误）时提示并回到任务列表，不停留在空白的缺失记录页（DEF-S3-007）。
@@ -734,13 +913,14 @@ function leaveIfMissing(error) {
 }
 
 async function fetchAll() {
-  let taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp
+  let taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp, modelCallsResp
   try {
-    [taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp] = await Promise.all([
+    [taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp, modelCallsResp] = await Promise.all([
       getTask(taskId, { silent: true }), getTaskEvents(taskId), getPlanVersions(taskId), getContextSnapshots(taskId), getStepAssignments(taskId),
-      request.get('/situation/snapshot').catch(() => ({ data: { agents: [] } })),
+      request.get('/situation/snapshot', { silent: true }).catch(() => ({ data: { agents: [] } })),
       getMapLayout().catch(() => ({ data: { pois: [] } })),
-      listTaskDefinitions().catch(() => ({ data: [] }))
+      listTaskDefinitions().catch(() => ({ data: [] })),
+      getTaskModelCalls(taskId).catch(() => ({ data: [] }))
     ])
   } catch (e) {
     if (leaveIfMissing(e)) return
@@ -773,6 +953,7 @@ async function fetchAll() {
   taskDefinitions.value = defResp?.data || []
   task.value = taskResp.data
   events.value = eventsResp.data
+  modelCalls.value = modelCallsResp?.data || []
   planVersions.value = planResp.data
   if (planResp.data?.length) {
     activePlanTab.value = planResp.data[planResp.data.length - 1].versionNo

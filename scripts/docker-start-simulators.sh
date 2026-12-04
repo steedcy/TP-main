@@ -12,6 +12,7 @@ ADMIN_USER=""
 ADMIN_PASS=""
 WAIT_ONLINE=true
 TIMEOUT_SEC=90
+REISSUE_TOKENS=false
 
 log()  { printf '[INFO] %s\n' "$*"; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
@@ -22,8 +23,9 @@ while [[ $# -gt 0 ]]; do
     --base-url)   BASE_URL="${2:?缺少 --base-url 参数}"; shift 2 ;;
     --username)   ADMIN_USER="${2:?缺少 --username 参数}"; shift 2 ;;
     --password)   ADMIN_PASS="${2:?缺少 --password 参数}"; shift 2 ;;
-    --no-wait)    WAIT_ONLINE=false; shift ;;
-    --timeout)    TIMEOUT_SEC="${2:?缺少 --timeout 参数}"; shift 2 ;;
+    --no-wait)        WAIT_ONLINE=false; shift ;;
+    --reissue-tokens) REISSUE_TOKENS=true; shift ;;
+    --timeout)        TIMEOUT_SEC="${2:?缺少 --timeout 参数}"; shift 2 ;;
     -h|--help)
       cat <<EOF
 用法: bash scripts/docker-start-simulators.sh [选项]
@@ -31,6 +33,7 @@ while [[ $# -gt 0 ]]; do
   --username <USER>    管理员用户名（默认读取 .env SIM_ADMIN_USERNAME 或 admin）
   --password <PASS>    管理员密码（默认读取 .env SIM_ADMIN_PASSWORD / ADMIN_PASSWORD）
   --no-wait            仅触发启动，不等待设备上线
+  --reissue-tokens     强制重签发所有空闲托管仿真体令牌并下发同步
   --timeout <SEC>      等待上线超时秒数（默认 90）
 EOF
       exit 0 ;;
@@ -66,7 +69,7 @@ for cand in "$(command -v python3 2>/dev/null || true)" /usr/bin/python3 /usr/lo
 done
 [[ -n "${PYTHON_BIN}" ]] || die "未找到 python3，请先安装：yum install -y python3"
 
-export BASE_URL ADMIN_USER ADMIN_PASS WAIT_ONLINE TIMEOUT_SEC
+export BASE_URL ADMIN_USER ADMIN_PASS WAIT_ONLINE TIMEOUT_SEC REISSUE_TOKENS
 
 "${PYTHON_BIN}" - <<'PYEOF'
 import json
@@ -81,6 +84,7 @@ user = os.environ["ADMIN_USER"]
 password = os.environ["ADMIN_PASS"]
 wait_online = os.environ.get("WAIT_ONLINE", "true").lower() == "true"
 timeout_sec = int(os.environ.get("TIMEOUT_SEC", "90"))
+reissue_tokens = os.environ.get("REISSUE_TOKENS", "false").lower() == "true"
 
 def req(path, payload=None, token=None, method=None):
     headers = {"Content-Type": "application/json"}
@@ -111,31 +115,47 @@ agents_res = req("/device-agents?page=1&size=200", token=token).get("data", {}).
 online_codes = {a.get("deviceCode") for a in agents_res if a.get("onlineStatus") == "ONLINE"}
 
 triggered = []
-for d in simulators:
-    code = d["deviceCode"]
-    if code in online_codes:
-        print(f"[INFO] {code}: 已在线，跳过")
-        continue
-    try:
-        req(f"/devices/{code}/onboarding/retry", payload={}, token=token)
-        print(f"[INFO] {code}: 已触发自动接入启动")
-        triggered.append(code)
-    except Exception as ex:
-        if "HTTP 409" in str(ex):
-            print(f"[INFO] {code}: 正在启动中")
+batch_handled = False
+try:
+    sync_res = req("/devices/simulators/sync-tokens", payload={"reissueTokens": reissue_tokens, "skipAlive": True}, token=token).get("data", {})
+    print(
+        f"[INFO] 批量令牌同步自愈完成: total={sync_res.get('total', 0)}, "
+        f"queued={sync_res.get('queued', 0)}, reissued={sync_res.get('reissued', 0)}, skipped={sync_res.get('skipped', 0)}"
+    )
+    for item in sync_res.get("items", []):
+        if item.get("status") == "QUEUED":
+            triggered.append(item["deviceCode"])
+    batch_handled = True
+except Exception as sync_ex:
+    if "HTTP 404" not in str(sync_ex):
+        print(f"[WARN] 批量令牌同步接口调用失败 ({sync_ex})，回退逐台检查...", file=sys.stderr)
+
+if not batch_handled:
+    for d in simulators:
+        code = d["deviceCode"]
+        if code in online_codes:
+            print(f"[INFO] {code}: 已在线，跳过")
+            continue
+        try:
+            req(f"/devices/{code}/onboarding/retry", payload={}, token=token)
+            print(f"[INFO] {code}: 已触发自动接入启动")
             triggered.append(code)
-        else:
-            print(f"[WARN] {code}: 自动接入重试失败 ({ex})，尝试轮换设备令牌并重新接入...", file=sys.stderr)
-            try:
-                req(f"/devices/{code}/device-token/rotate", payload={}, token=token)
-                print(f"[INFO] {code}: 已轮换令牌并重新触发自动接入")
+        except Exception as ex:
+            if "HTTP 409" in str(ex):
+                print(f"[INFO] {code}: 正在启动中")
                 triggered.append(code)
-            except Exception as rot_ex:
-                if "HTTP 409" in str(rot_ex):
-                    print(f"[INFO] {code}: 正在启动中")
+            else:
+                print(f"[WARN] {code}: 自动接入重试失败 ({ex})，尝试轮换设备令牌并重新接入...", file=sys.stderr)
+                try:
+                    req(f"/devices/{code}/device-token/rotate", payload={}, token=token)
+                    print(f"[INFO] {code}: 已轮换令牌并重新触发自动接入")
                     triggered.append(code)
-                else:
-                    print(f"[WARN] {code}: 令牌轮换启动仍失败 ({rot_ex})", file=sys.stderr)
+                except Exception as rot_ex:
+                    if "HTTP 409" in str(rot_ex):
+                        print(f"[INFO] {code}: 正在启动中")
+                        triggered.append(code)
+                    else:
+                        print(f"[WARN] {code}: 令牌轮换启动仍失败 ({rot_ex})", file=sys.stderr)
 
 if wait_online and triggered:
     deadline = time.monotonic() + timeout_sec

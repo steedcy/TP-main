@@ -46,6 +46,10 @@ export function getStepAssignments(taskId) {
   return request.get(`/tasks/${taskId}/step-assignments`)
 }
 
+export function getTaskModelCalls(taskId, config = { silent: true }) {
+  return request.get(`/tasks/${taskId}/model-calls`, config)
+}
+
 // 对应5.5.3/5.5.5异常列表
 export function listTaskExceptions(params) {
   return request.get('/task-exceptions', { params })

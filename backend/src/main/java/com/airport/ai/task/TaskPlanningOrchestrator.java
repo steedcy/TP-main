@@ -48,6 +48,8 @@ public class TaskPlanningOrchestrator {
     private final TaskExecutionOrchestrator taskExecutionOrchestrator;
     private final TaskDefinitionService taskDefinitionService;
     private final TaskExceptionMapper taskExceptionMapper;
+    @Autowired(required = false)
+    private com.airport.ai.planning.PlanningModelCallLogService planningModelCallLogService;
 
     @Autowired
     public TaskPlanningOrchestrator(TaskMapper taskMapper,
@@ -159,7 +161,8 @@ public class TaskPlanningOrchestrator {
         }
 
         // 5.4.3 候选计划生成
-        PlanningResponse planningResponse = callPlanningModel(task, snapshot, requiredCapabilities);
+        Long[] planCallLogIdHolder = new Long[1];
+        PlanningResponse planningResponse = callPlanningModel(task, snapshot, requiredCapabilities, planCallLogIdHolder);
         if (planningResponse == null) {
             // 模型服务不可用/超时/结构无法解析，转基线模板降级或待人工，不下发设备指令
             downgradeOrManual(task, "候选计划生成失败或模型服务不可用");
@@ -169,8 +172,9 @@ public class TaskPlanningOrchestrator {
         List<Map<String, Object>> steps = planningResponse.getPlanSteps();
         if (steps == null || PlanStepRules.executableCount(steps) > MAX_STEPS) {
             // 备选路径2a：模型返回可执行步骤数超过5（条件节点不计、分支动作计数），直接判定结构校验失败，不做自动截断
-            taskEventService.append(taskId, "PLAN_VALIDATED", "SYSTEM", "ERR_STEP_LIMIT_EXCEEDED",
+            com.airport.ai.event.TaskEvent limitEv = taskEventService.append(taskId, "PLAN_VALIDATED", "SYSTEM", "ERR_STEP_LIMIT_EXCEEDED",
                     "候选计划可执行步骤数" + PlanStepRules.executableCount(steps) + "超过上限5或为空");
+            bindModelCallEvent(planCallLogIdHolder[0], limitEv);
             downgradeOrManual(task, "候选计划结构校验失败：步骤数超过5或响应为空");
             return;
         }
@@ -195,8 +199,9 @@ public class TaskPlanningOrchestrator {
         planVersionMapper.insert(planVersion);
         task.setCurrentPlanVersionId(planVersion.getId());
         taskMapper.update(task);
-        taskEventService.append(taskId, "PLAN_GENERATED", "SYSTEM", null,
+        com.airport.ai.event.TaskEvent planGenEv = taskEventService.append(taskId, "PLAN_GENERATED", "SYSTEM", null,
                 "候选计划生成完成，来源AUTONOMOUS，版本" + planVersion.getVersionNo());
+        bindModelCallEvent(planCallLogIdHolder[0], planGenEv);
         applyValidationResult(planVersion, validation);
 
         if (!validation.isAllPassed()) {
@@ -451,7 +456,7 @@ public class TaskPlanningOrchestrator {
     }
 
     @SuppressWarnings("unchecked")
-    private PlanningResponse callPlanningModel(Task task, ContextSnapshot snapshot, List<String> requiredCapabilities) {
+    private PlanningResponse callPlanningModel(Task task, ContextSnapshot snapshot, List<String> requiredCapabilities, Long[] callLogIdHolder) {
         PlanningRequest request = new PlanningRequest();
         request.setRequestId(UUID.randomUUID().toString());
         request.setTaskGoal(SceneParamsPrivacyGuard.sanitizeGoal(task.getTaskGoal()));
@@ -495,14 +500,45 @@ public class TaskPlanningOrchestrator {
         request.setRemainingStepQuota(MAX_STEPS);
         request.setCompletedSteps(List.of());
 
-        PlanningResponse response = planningModelService.generatePlan(request);
+        PlanningResponse response = null;
+        Throwable callException = null;
+        long callStarted = System.nanoTime();
+        Long callLogId = null;
+        try (com.airport.ai.planning.PlanningModelCallContext.Scope scope = com.airport.ai.planning.PlanningModelCallContext.open()) {
+            try {
+                response = planningModelService.generatePlan(request);
+            } catch (RuntimeException ex) {
+                callException = ex;
+            }
+            if (planningModelCallLogService != null) {
+                callLogId = planningModelCallLogService.recordPlanning(
+                        task.getId(), task.getTaskCode(), com.airport.ai.planning.PlanningModelCallLog.CALL_TYPE_PLAN_GENERATION,
+                        request, response, callException, scope.draft(), (System.nanoTime() - callStarted) / 1_000_000);
+            }
+        }
+        if (callLogIdHolder != null && callLogIdHolder.length > 0) {
+            callLogIdHolder[0] = callLogId;
+        }
+        if (callException != null) {
+            com.airport.ai.event.TaskEvent failEv = taskEventService.append(task.getId(), "PLAN_GENERATED", "SYSTEM", "ERR_PLANNING_MODEL_FAILED",
+                    "候选计划生成调用异常: " + callException.getMessage());
+            bindModelCallEvent(callLogId, failEv);
+            return null;
+        }
         if (response == null || !response.isSuccess()) {
             String errorMessage = response == null ? "响应为空" : response.getErrorMessage();
-            taskEventService.append(task.getId(), "PLAN_GENERATED", "SYSTEM", "ERR_PLANNING_MODEL_FAILED",
+            com.airport.ai.event.TaskEvent failEv = taskEventService.append(task.getId(), "PLAN_GENERATED", "SYSTEM", "ERR_PLANNING_MODEL_FAILED",
                     "候选计划生成调用失败: " + errorMessage);
+            bindModelCallEvent(callLogId, failEv);
             return null;
         }
         return response;
+    }
+
+    private void bindModelCallEvent(Long callLogId, com.airport.ai.event.TaskEvent event) {
+        if (planningModelCallLogService != null && callLogId != null && event != null && event.getId() != null) {
+            planningModelCallLogService.bindTaskEvent(callLogId, event.getId());
+        }
     }
 
     /**

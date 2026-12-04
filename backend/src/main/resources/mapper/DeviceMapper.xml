@@ -51,6 +51,12 @@
         SELECT access_endpoint FROM devices WHERE is_simulator = TRUE AND device_status != 'DELETED'
     </select>
 
+    <select id="findActiveSimulators" resultMap="DeviceResult">
+        SELECT <include refid="Columns"/> FROM devices
+        WHERE is_simulator = TRUE AND device_status = 'ACTIVE'
+        ORDER BY id ASC
+    </select>
+
     <update id="updateOnboarding">
         UPDATE devices SET onboarding_status = #{status}, onboarding_message = #{message}, updated_at = CURRENT_TIMESTAMP
         <if test="status == 'PENDING'">, connection_test_status = 'UNTESTED', connection_test_result = NULL</if>

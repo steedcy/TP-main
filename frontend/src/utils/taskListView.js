@@ -7,7 +7,14 @@ export function todayRange(now = new Date()) {
   return [start, end]
 }
 
-// 从总览带状态、编号或任务族跳转进来时，不再叠加“今日”，否则会把历史任务过滤掉，看不到总览统计的那批。
+// 默认过去 N 天时间范围：从 N 天前 00:00:00 到今天 23:59:59。
+export function recentDaysRange(days = 7, now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, 0, 0, 0)
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
+  return [start, end]
+}
+
+// 从总览带状态、编号或任务族跳转进来时，不再叠加默认时间范围，否则会把历史任务过滤掉，看不到总览统计的那批。
 export function shouldDefaultToToday(query = {}) {
   return !(query.status || query.taskCode || query.taskFamily || query.goalKeyword)
 }
@@ -15,6 +22,15 @@ export function shouldDefaultToToday(query = {}) {
 const pad = (n) => String(n).padStart(2, '0')
 export function formatLocal(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+export function formatDateOnly(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function normalizeRangeBound(val, isEnd) {
+  if (typeof val !== 'string') return formatLocal(val)
+  return /^\d{4}-\d{2}-\d{2}$/.test(val) ? `${val}T${isEnd ? '23:59:59' : '00:00:00'}` : val
 }
 
 // 请求参数：空白关键字不传，时间范围有效才传，支持分页参数（DEF-S3-115）。
@@ -28,9 +44,9 @@ export function buildListParams({ status, taskCode, taskFamily, goalKeyword, ran
   if (page) params.page = page
   if (size) params.size = size
   if (Array.isArray(range) && range.length === 2 && range[0] && range[1]) {
-    // 范围可以是 Date，也可以是选择器给出的 ISO 字符串
-    params.createdFrom = typeof range[0] === 'string' ? range[0] : formatLocal(range[0])
-    params.createdTo = typeof range[1] === 'string' ? range[1] : formatLocal(range[1])
+    // 范围可以是 Date、YYYY-MM-DD 日期字符串，或完整的 ISO 字符串
+    params.createdFrom = normalizeRangeBound(range[0], false)
+    params.createdTo = normalizeRangeBound(range[1], true)
   }
   return params
 }

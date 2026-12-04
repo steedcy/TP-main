@@ -7,7 +7,7 @@
       <template v-if="preview">
         <a-descriptions bordered :column="1" style="margin-top: 16px">
           <a-descriptions-item label="数据集版本">{{ preview.version }}</a-descriptions-item>
-          <a-descriptions-item label="生成时间">{{ preview.generatedAt }}</a-descriptions-item>
+          <a-descriptions-item label="生成时间">{{ formatDateTime(preview.generatedAt) }}</a-descriptions-item>
           <a-descriptions-item label="源数据 SHA-256"><code>{{ preview.sourceDigest }}</code></a-descriptions-item>
           <a-descriptions-item label="当前业务数据摘要"><code>{{ preview.currentContentDigest }}</code></a-descriptions-item>
           <a-descriptions-item label="影响范围">{{ preview.impactScope.join('；') }}</a-descriptions-item>
@@ -39,6 +39,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import request from '../../api/request'
+import { formatDateTime } from '../../utils/dateTime'
 
 const preview = ref(null)
 const loading = ref(false)

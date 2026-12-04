@@ -114,6 +114,16 @@ public class DeviceController {
         return ApiResponse.ok(null);
     }
 
+    /** 批量受控重签发并同步所有空闲本机托管仿真体令牌，消除版本升级后逐台人工签发 */
+    @PostMapping("/simulators/sync-tokens")
+    public ApiResponse<DeviceRegistrationService.SimulatorSyncResult> syncSimulatorTokens(
+            @RequestBody(required = false) Map<String, Object> body) {
+        boolean reissueTokens = body == null || !Boolean.FALSE.equals(body.get("reissueTokens"));
+        boolean skipAlive = body != null && Boolean.TRUE.equals(body.get("skipAlive"));
+        return ApiResponse.ok(registrationService.syncManagedSimulators(
+                reissueTokens, skipAlive, currentUser.get(), "MANUAL_BATCH"));
+    }
+
     @PostMapping("/{deviceCode}/status")
     public ApiResponse<Void> updateStatus(@PathVariable String deviceCode, @RequestBody Map<String, String> body) {
         String status = body.get("status");

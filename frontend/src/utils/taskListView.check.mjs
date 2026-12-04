@@ -1,6 +1,6 @@
 // node src/utils/taskListView.check.mjs  —— 纯函数自检
 import assert from 'node:assert/strict'
-import { todayRange, shouldDefaultToToday, buildListParams, formatLocal, statusTagColor, rowClassName } from './taskListView.js'
+import { todayRange, recentDaysRange, shouldDefaultToToday, buildListParams, formatLocal, formatDateOnly, statusTagColor, rowClassName } from './taskListView.js'
 
 // 默认今日：00:00:00 到 23:59:59，跨月跨年边界也正确
 let [s, e] = todayRange(new Date(2026, 9, 31, 15, 20, 5))
@@ -31,10 +31,18 @@ assert.equal(p.taskCode, 'T7')
 assert.equal(p.createdFrom, '2026-10-31T00:00:00')
 assert.equal(p.createdTo, '2026-10-31T23:59:59')
 // 范围不完整则不传时间
-// 选择器给出的字符串原样传递
+// 选择器给出的字符串原样传递；YYYY-MM-DD 日期字符串自动补全为当天起止时刻
 p = buildListParams({ range: ['2026-10-31T00:00:00', '2026-10-31T23:59:59'] })
 assert.equal(p.createdFrom, '2026-10-31T00:00:00')
 assert.equal(p.createdTo, '2026-10-31T23:59:59')
+p = buildListParams({ range: ['2026-11-26', '2026-12-03'] })
+assert.equal(p.createdFrom, '2026-11-26T00:00:00')
+assert.equal(p.createdTo, '2026-12-03T23:59:59')
+const [r7Start, r7End] = recentDaysRange(7, new Date(2026, 11, 3, 14, 0, 0))
+assert.equal(formatDateOnly(r7Start), '2026-11-26')
+assert.equal(formatDateOnly(r7End), '2026-12-03')
+assert.equal(formatLocal(r7Start), '2026-11-26T00:00:00')
+assert.equal(formatLocal(r7End), '2026-12-03T23:59:59')
 assert.equal(buildListParams({ range: [new Date()] }).createdFrom, undefined)
 assert.equal(buildListParams({ range: [null, null] }).createdFrom, undefined)
 

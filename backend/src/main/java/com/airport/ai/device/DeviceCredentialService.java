@@ -55,6 +55,26 @@ public class DeviceCredentialService {
         return decrypt(device.getDeviceTokenCiphertext());
     }
 
+    public boolean isEncryptionKeyConfigured() {
+        return encryptionKey != null;
+    }
+
+    /** Returns true only when ciphertext exists and can be decrypted with the current key. */
+    public boolean hasUsableToken(Device device) {
+        if (device == null || device.getDeviceTokenCiphertext() == null || device.getDeviceTokenCiphertext().isBlank()) {
+            return false;
+        }
+        if (encryptionKey == null) {
+            return false;
+        }
+        try {
+            decrypt(device.getDeviceTokenCiphertext());
+            return true;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
     public boolean matchesDeviceCode(String deviceCode, String presentedToken) {
         if (presentedToken == null || presentedToken.isBlank()) return false;
         return deviceMapper.findByDeviceCode(deviceCode)

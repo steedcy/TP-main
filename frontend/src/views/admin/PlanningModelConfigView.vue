@@ -164,13 +164,137 @@
         </div>
       </a-form>
     </a-card>
+
+    <a-card title="规划模型历史调用明细" style="margin-top: 16px" data-testid="planning-model-call-logs-card">
+      <a-space style="margin-bottom: 16px" wrap>
+        <a-input
+          v-model:value="logFilters.taskCode"
+          placeholder="任务编号（模糊搜索）"
+          allow-clear
+          style="width: 190px"
+          @pressEnter="handleSearchLogs"
+        />
+        <a-select
+          v-model:value="logFilters.callType"
+          placeholder="调用类型"
+          allow-clear
+          style="width: 140px"
+          @change="handleSearchLogs"
+        >
+          <a-select-option value="GOAL_UNDERSTANDING">目标理解</a-select-option>
+          <a-select-option value="PLAN_GENERATION">计划生成</a-select-option>
+          <a-select-option value="REPLANNING">局部重规划</a-select-option>
+        </a-select>
+        <a-select
+          v-model:value="logFilters.provider"
+          placeholder="命中通道"
+          allow-clear
+          style="width: 130px"
+          @change="handleSearchLogs"
+        >
+          <a-select-option value="PRIMARY">第一模型</a-select-option>
+          <a-select-option value="SECONDARY">第二模型</a-select-option>
+          <a-select-option value="EXTERNAL">外部端点</a-select-option>
+        </a-select>
+        <a-input
+          v-model:value="logFilters.modelName"
+          placeholder="模型名称"
+          allow-clear
+          style="width: 160px"
+          @pressEnter="handleSearchLogs"
+        />
+        <a-select
+          v-model:value="logFilters.status"
+          placeholder="调用状态"
+          allow-clear
+          style="width: 120px"
+          @change="handleSearchLogs"
+        >
+          <a-select-option value="SUCCESS">成功</a-select-option>
+          <a-select-option value="FAILED">失败</a-select-option>
+        </a-select>
+        <a-range-picker
+          v-model:value="logTimeRange"
+          format="YYYY-MM-DD"
+          @change="handleSearchLogs"
+        />
+        <a-button type="primary" :loading="logsLoading" @click="handleSearchLogs">查询</a-button>
+        <a-button @click="handleResetLogs">重置</a-button>
+      </a-space>
+
+      <a-table
+        :dataSource="callLogs"
+        :columns="logColumns"
+        :loading="logsLoading"
+        :pagination="logPagination"
+        rowKey="id"
+        size="small"
+        @change="handleLogTableChange"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.dataIndex === 'createdAt'">
+            {{ formatLogTime(record.createdAt) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'taskCode'">
+            <router-link v-if="record.taskId && record.taskCode" :to="`/tasks/${record.taskId}`">
+              {{ record.taskCode }}
+            </router-link>
+            <span v-else>{{ record.taskCode || '—' }}</span>
+          </template>
+          <template v-else-if="column.dataIndex === 'callType'">
+            <a-tag :color="callTypeColor(record.callType)">{{ callTypeLabel(record.callType) }}</a-tag>
+          </template>
+          <template v-else-if="column.dataIndex === 'modelName'">
+            <a-tag :color="providerColor(record.provider)">{{ providerLabel(record.provider) }}</a-tag>
+            <span>{{ record.modelName || '—' }}</span>
+          </template>
+          <template v-else-if="column.dataIndex === 'status'">
+            <a-tag :color="record.status === 'SUCCESS' ? 'green' : 'red'">
+              {{ record.status === 'SUCCESS' ? '成功' : '失败' }}
+            </a-tag>
+          </template>
+          <template v-else-if="column.dataIndex === 'elapsedMs'">
+            {{ record.elapsedMs != null ? `${record.elapsedMs} ms` : '—' }}
+          </template>
+          <template v-else-if="column.key === 'tokens'">
+            <span v-if="record.inputTokens != null || record.outputTokens != null">
+              {{ record.inputTokens ?? 0 }} / {{ record.outputTokens ?? 0 }} / <b>{{ record.totalTokens ?? ((record.inputTokens || 0) + (record.outputTokens || 0)) }}</b>
+            </span>
+            <span v-else>—</span>
+          </template>
+          <template v-else-if="column.key === 'summary'">
+            <span v-if="record.status !== 'SUCCESS' && record.errorMessage" style="color: #cf1322">
+              {{ truncateText(record.errorMessage, 60) }}
+            </span>
+            <span v-else-if="record.planRationale">
+              {{ truncateText(record.planRationale, 60) }}
+            </span>
+            <span v-else style="color: #8c8c8c">—</span>
+          </template>
+          <template v-else-if="column.key === 'action'">
+            <a @click="openLogDetail(record)" data-testid="view-model-call-detail">查看明细</a>
+          </template>
+        </template>
+      </a-table>
+    </a-card>
+
+    <a-modal
+      v-model:open="detailModalVisible"
+      title="规划模型调用完整输入输出明细"
+      width="960px"
+      :footer="null"
+    >
+      <ModelCallDetailView v-if="selectedCallLog" :record="selectedCallLog" />
+    </a-modal>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import dayjs from 'dayjs'
 import { message } from 'ant-design-vue'
 import request from '../../api/request'
+import ModelCallDetailView from '../../components/ModelCallDetailView.vue'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -274,5 +398,128 @@ async function handleSave() {
   }
 }
 
-onMounted(loadConfig)
+const logsLoading = ref(false)
+const callLogs = ref([])
+const logTimeRange = ref([dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')])
+const logFilters = reactive({
+  taskCode: '',
+  callType: undefined,
+  provider: undefined,
+  modelName: '',
+  status: undefined
+})
+const logPagination = reactive({
+  current: 1,
+  pageSize: 20,
+  total: 0,
+  showSizeChanger: true,
+  showTotal: (total) => `共 ${total} 条调用记录`
+})
+const detailModalVisible = ref(false)
+const selectedCallLog = ref(null)
+
+const logColumns = [
+  { title: '调用时间', dataIndex: 'createdAt', width: 165 },
+  { title: '任务编号', dataIndex: 'taskCode', width: 170 },
+  { title: '调用类型', dataIndex: 'callType', width: 105 },
+  { title: '通道 / 模型', dataIndex: 'modelName', width: 200 },
+  { title: '状态', dataIndex: 'status', width: 80 },
+  { title: '耗时', dataIndex: 'elapsedMs', width: 90 },
+  { title: 'Token（入/出/总）', key: 'tokens', width: 145 },
+  { title: '规划理由 / 错误摘要', key: 'summary', ellipsis: true },
+  { title: '操作', key: 'action', width: 85 }
+]
+
+function callTypeLabel(type) {
+  if (type === 'GOAL_UNDERSTANDING') return '目标理解'
+  if (type === 'PLAN_GENERATION') return '计划生成'
+  if (type === 'REPLANNING') return '局部重规划'
+  return type || '未知'
+}
+
+function callTypeColor(type) {
+  if (type === 'GOAL_UNDERSTANDING') return 'blue'
+  if (type === 'PLAN_GENERATION') return 'geekblue'
+  if (type === 'REPLANNING') return 'orange'
+  return 'default'
+}
+
+function providerLabel(provider) {
+  if (provider === 'PRIMARY') return '第一模型'
+  if (provider === 'SECONDARY') return '第二模型'
+  if (provider === 'EXTERNAL') return '外部端点'
+  return provider || '—'
+}
+
+function providerColor(provider) {
+  if (provider === 'PRIMARY') return 'cyan'
+  if (provider === 'SECONDARY') return 'purple'
+  return 'default'
+}
+
+function formatLogTime(val) {
+  if (!val) return '—'
+  return String(val).replace('T', ' ').slice(0, 19)
+}
+
+function truncateText(text, max) {
+  if (!text) return ''
+  return text.length > max ? text.slice(0, max) + '…' : text
+}
+
+async function fetchCallLogs() {
+  logsLoading.value = true
+  try {
+    const params = {
+      page: logPagination.current,
+      size: logPagination.pageSize
+    }
+    if (logFilters.taskCode?.trim()) params.taskCode = logFilters.taskCode.trim()
+    if (logFilters.callType) params.callType = logFilters.callType
+    if (logFilters.provider) params.provider = logFilters.provider
+    if (logFilters.modelName?.trim()) params.modelName = logFilters.modelName.trim()
+    if (logFilters.status) params.status = logFilters.status
+    if (Array.isArray(logTimeRange.value) && logTimeRange.value.length === 2) {
+      params.startTime = logTimeRange.value[0].startOf('day').format('YYYY-MM-DDTHH:mm:ss')
+      params.endTime = logTimeRange.value[1].endOf('day').format('YYYY-MM-DDTHH:mm:ss')
+    }
+    const res = await request.get('/system-settings/planning-models/call-logs', { params })
+    callLogs.value = res.data?.content || []
+    logPagination.total = res.data?.totalElements ?? 0
+  } finally {
+    logsLoading.value = false
+  }
+}
+
+function handleSearchLogs() {
+  logPagination.current = 1
+  fetchCallLogs()
+}
+
+function handleResetLogs() {
+  logFilters.taskCode = ''
+  logFilters.callType = undefined
+  logFilters.provider = undefined
+  logFilters.modelName = ''
+  logFilters.status = undefined
+  logTimeRange.value = [dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')]
+  logPagination.current = 1
+  fetchCallLogs()
+}
+
+function handleLogTableChange(pag) {
+  logPagination.current = pag.current
+  logPagination.pageSize = pag.pageSize
+  fetchCallLogs()
+}
+
+function openLogDetail(record) {
+  selectedCallLog.value = record
+  detailModalVisible.value = true
+}
+
+onMounted(() => {
+  loadConfig()
+  fetchCallLogs()
+})
 </script>

@@ -82,6 +82,18 @@ public class ManagedSimulatorService implements AutoCloseable {
         }
     }
 
+    public boolean isEnabled() { return enabled; }
+
+    public boolean isManagedEndpoint(String endpoint) {
+        if (endpoint == null || endpoint.isBlank()) return false;
+        try {
+            localPort(endpoint);
+            return true;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
     public synchronized void releaseReservation(String code) { reservations.remove(code); }
 
     private Object lockFor(String deviceCode) {

@@ -41,6 +41,12 @@ class DeviceCredentialServiceTest {
         assertTrue(service.matchesAgentCode("AGT-41", issued.token()));
         assertFalse(service.matchesAgentCode("AGT-41", "wrong-token"));
         assertEquals(issued.token(), service.tokenFor(device));
+        assertTrue(service.hasUsableToken(device));
+
+        DeviceCredentialService otherKeyService = new DeviceCredentialService(devices, agents,
+                "another-key-with-at-least-32-characters!");
+        assertFalse(otherKeyService.hasUsableToken(device));
+        assertFalse(service.hasUsableToken(new Device()));
     }
 
     @Test
