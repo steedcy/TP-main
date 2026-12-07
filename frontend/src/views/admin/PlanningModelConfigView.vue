@@ -142,7 +142,7 @@
         <a-form-item label="模型名称（请求体 model 参数）" required>
           <a-input
             v-model:value="editingForm.model"
-            placeholder="例如：qwen4-max、kimi-k3.1-pro、ZHIPU/GLM-5.4、deepseek-v4.1-flash"
+            placeholder="例如：MiniMax/MiniMax-M4、qwen4-max、kimi-k3.1-pro、deepseek-v4.1-flash"
             data-testid="modal-model-name"
           />
         </a-form-item>

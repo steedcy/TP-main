@@ -158,9 +158,9 @@ public class PlanningModelConfigService {
         String fbKey = fallbackApiKey == null ? "" : fallbackApiKey.trim();
 
         List<FailoverChatClient.ManagedSlot> list = new ArrayList<>();
+        list.add(createSlot("qwen-minimax-m4", "千问 MiniMax/MiniMax-M4", qwenBaseUrl, "MiniMax/MiniMax-M4", qwenApiKey, true));
         list.add(createSlot("qwen-qwen4-max", "千问 Qwen4-Max", qwenBaseUrl, "qwen4-max", qwenApiKey, true));
         list.add(createSlot("qwen-kimi-k3-1-pro", "千问 Kimi-K3.1-Pro", qwenBaseUrl, "kimi-k3.1-pro", qwenApiKey, true));
-        list.add(createSlot("qwen-zhipu-glm-5-4", "千问 ZHIPU/GLM-5.4", qwenBaseUrl, "ZHIPU/GLM-5.4", qwenApiKey, true));
         list.add(createSlot("qwen-deepseek-v4-1-flash", "千问 DeepSeek-V4.1-Flash", qwenBaseUrl, "deepseek-v4.1-flash", qwenApiKey, true));
         list.add(createSlot("fallback-gpt-6-1-sol", "备用 " + fbModel, fbUrl, fbModel, fbKey, true));
         return list;

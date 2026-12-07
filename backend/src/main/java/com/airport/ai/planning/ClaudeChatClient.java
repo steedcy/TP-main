@@ -49,7 +49,9 @@ public class ClaudeChatClient implements PlanningChatClient {
 
     public ClaudeChatClient(ObjectMapper mapper, String baseUrl, String apiKey, String model,
                             int maxTokens, long timeoutMs) {
-        this(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+        this(HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER).build(), mapper,
                 baseUrl, apiKey, model, maxTokens, timeoutMs);
     }
@@ -213,6 +215,9 @@ public class ClaudeChatClient implements PlanningChatClient {
             PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1002", "模型[" + currentModel + "]返回内容不是有效 JSON");
             throw new MoonshotChatClient.CallFailure("1002", "模型[" + currentModel + "]返回内容不是有效 JSON");
         } catch (IOException ex) {
+            LOG.warn("Model network error slot={} model={} host={} cause={}: {}",
+                    currentSlotTag, currentModel, currentEndpoint.getHost(),
+                    ex.getClass().getSimpleName(), ex.getMessage());
             PlanningModelCallContext.recordFailure(responseBody, (System.nanoTime() - started) / 1_000_000, "1003", "模型[" + currentModel + "]网络连接异常");
             throw MoonshotChatClient.CallFailure.unavailable("1003", "模型[" + currentModel + "]网络连接异常");
         }

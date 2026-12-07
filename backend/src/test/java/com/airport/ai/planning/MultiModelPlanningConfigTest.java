@@ -61,7 +61,7 @@ class MultiModelPlanningConfigTest {
         assertEquals("AUTO_FAILOVER", view.get("activeMode"));
         List<Map<String, Object>> models = (List<Map<String, Object>>) view.get("models");
         assertEquals(5, models.size());
-        assertEquals(List.of("qwen4-max", "kimi-k3.1-pro", "ZHIPU/GLM-5.4", "deepseek-v4.1-flash", "gpt-6.1-sol"),
+        assertEquals(List.of("MiniMax/MiniMax-M4", "qwen4-max", "kimi-k3.1-pro", "deepseek-v4.1-flash", "gpt-6.1-sol"),
                 models.stream().map(m -> m.get("model")).toList());
         assertEquals("https://maas.qianwenaiapi.com/compatible-mode/v1", models.get(0).get("baseUrl"));
         assertEquals("sk****99", models.get(0).get("apiKeyMasked"));
@@ -100,7 +100,7 @@ class MultiModelPlanningConfigTest {
         List<PlanningModelConfigService.ModelItemRequest> customList = List.of(
                 new PlanningModelConfigService.ModelItemRequest(
                         "m-glm", "智谱 GLM", "https://maas.qianwenaiapi.com/compatible-mode/v1",
-                        "ZHIPU/GLM-5.4", "sk-key-glm-1111", false, true),
+                        "MiniMax/MiniMax-M4", "sk-key-glm-1111", false, true),
                 new PlanningModelConfigService.ModelItemRequest(
                         "m-qwen", "千问 Max", "https://maas.qianwenaiapi.com/compatible-mode/v1",
                         "qwen4-max", "sk-key-qwen-2222", false, true),
@@ -135,7 +135,7 @@ class MultiModelPlanningConfigTest {
                         "qwen4-max", "", false, true),
                 new PlanningModelConfigService.ModelItemRequest(
                         "m-glm", "智谱 GLM", "https://maas.qianwenaiapi.com/compatible-mode/v1",
-                        "ZHIPU/GLM-5.4", "", true, true)
+                        "MiniMax/MiniMax-M4", "", true, true)
         );
         Map<String, Object> saved2 = svc.update(new PlanningModelConfigService.UpdateRequest(
                 null, null, null, null, true, "AUTO_FAILOVER", null, reordered,
@@ -153,7 +153,7 @@ class MultiModelPlanningConfigTest {
         HttpClient http2 = mock(HttpClient.class);
         HttpClient http3 = mock(HttpClient.class);
         HttpResponse<String> r1 = response(503, "busy");
-        HttpResponse<String> r3 = response(200, openAiEnvelope("{\"resultCode\":\"0\",\"hit\":\"ZHIPU/GLM-5.4\"}"));
+        HttpResponse<String> r3 = response(200, openAiEnvelope("{\"resultCode\":\"0\",\"hit\":\"MiniMax/MiniMax-M4\"}"));
         when(http1.send(any(), any(HttpResponse.BodyHandler.class))).thenReturn(r1);
         when(http2.send(any(), any(HttpResponse.BodyHandler.class))).thenThrow(new HttpTimeoutException("timeout"));
         when(http3.send(any(), any(HttpResponse.BodyHandler.class))).thenAnswer(inv -> {
@@ -168,7 +168,7 @@ class MultiModelPlanningConfigTest {
         ClaudeChatClient c2 = new ClaudeChatClient(http2, mapper, "https://maas.qianwenaiapi.com/compatible-mode/v1",
                 "key-slot-2", "kimi-k3.1-pro", 4096, 15000);
         ClaudeChatClient c3 = new ClaudeChatClient(http3, mapper, "https://maas.qianwenaiapi.com/compatible-mode/v1",
-                "key-slot-3", "ZHIPU/GLM-5.4", 4096, 15000);
+                "key-slot-3", "MiniMax/MiniMax-M4", 4096, 15000);
 
         FailoverChatClient failover = new FailoverChatClient(c1, c2, 15000, 15000, 60000);
         failover.configureModels(List.of(
@@ -178,9 +178,9 @@ class MultiModelPlanningConfigTest {
         ), FailoverChatClient.MODE_AUTO_FAILOVER, "s1");
 
         JsonNode out = failover.complete("Return JSON", Map.of(), "req-multi-failover");
-        assertEquals("ZHIPU/GLM-5.4", out.path("hit").asText());
+        assertEquals("MiniMax/MiniMax-M4", out.path("hit").asText());
         assertEquals("PRIORITY_3", failover.lastUsedSlot());
-        assertEquals("ZHIPU/GLM-5.4", failover.lastUsedModel());
+        assertEquals("MiniMax/MiniMax-M4", failover.lastUsedModel());
         verify(http1, times(1)).send(any(), any(HttpResponse.BodyHandler.class));
         verify(http2, times(1)).send(any(), any(HttpResponse.BodyHandler.class));
         verify(http3, times(1)).send(any(), any(HttpResponse.BodyHandler.class));
