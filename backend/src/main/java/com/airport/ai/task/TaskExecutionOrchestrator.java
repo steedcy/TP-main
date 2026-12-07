@@ -852,12 +852,16 @@ public class TaskExecutionOrchestrator {
 
             Map<String, Object> scene = fromJsonMap(task.getSceneParams());
             String baggageId = String.valueOf(scene.getOrDefault("baggageId", "临时业务编号"));
-            String targetLoc = String.valueOf(scene.getOrDefault("targetCounter", scene.getOrDefault("targetLocation", "CHECKIN_WEST")));
+            String targetLoc = resolveExecutedNavigationTarget(planVersionId);
+            if (targetLoc == null || targetLoc.isBlank()) {
+                targetLoc = String.valueOf(scene.getOrDefault("targetCounter", scene.getOrDefault("targetLocation", "OVERSIZE_CHECKIN")));
+            }
+            String targetDisplay = "OVERSIZE_CHECKIN".equals(targetLoc) ? "超规行李托运处(OVERSIZE_CHECKIN)" : targetLoc;
             if (guidanceUncovered) {
                 String detail = "超规行李信息提示与测量完成（临时业务编号: " + baggageId + "）：已完成行李测量、超规告警上报、航显办理说明发布；移动机器人未完成引导（无可用移动机器人候选）";
                 taskEventService.append(taskId, "TASK_COMPLETED", "SYSTEM", "OVERSIZE_HANDLING_INFO_ONLY", detail);
             } else {
-                String detail = "超规行李处置闭环完成（临时业务编号: " + baggageId + "）：已完成行李测量、超规告警上报、航显办理说明发布，以及移动机器人至" + targetLoc + "的空间引导；全部步骤均已执行完成。";
+                String detail = "超规行李处置闭环完成（临时业务编号: " + baggageId + "）：已完成行李测量、超规告警上报、航显办理说明发布，以及移动机器人至" + targetDisplay + "的空间引导；全部步骤均已执行完成。";
                 taskEventService.append(taskId, "TASK_COMPLETED", "SYSTEM", "OVERSIZE_HANDLING_CLOSED_LOOP", detail);
             }
             returnMobileRobotsToDefaultPosition(all);
@@ -1228,6 +1232,22 @@ public class TaskExecutionOrchestrator {
 
     private Map<String, Object> resolveExecutionParams(Long taskId, Long planVersionId, Map<String, Object> step) {
         return parameterResolver.resolve(taskId, planVersionId, step);
+    }
+
+    private String resolveExecutedNavigationTarget(Long planVersionId) {
+        if (planVersionId == null) return null;
+        PlanVersion pv = planVersionMapper.findById(planVersionId).orElse(null);
+        if (pv == null) return null;
+        for (Map<String, Object> s : parseSteps(pv.getPlanSteps())) {
+            if (!"CAP_NAVIGATION".equals(s.get("capabilityType"))) continue;
+            if (s.get("inputParams") instanceof Map<?, ?> params) {
+                Object loc = params.get("targetLocation");
+                if (loc != null && !String.valueOf(loc).isBlank()) {
+                    return String.valueOf(loc).trim();
+                }
+            }
+        }
+        return null;
     }
 
     private void syncBaggageSimulatorSample(Task task, DeviceAgent agent) {

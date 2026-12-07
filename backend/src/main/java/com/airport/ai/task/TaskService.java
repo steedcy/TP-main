@@ -221,7 +221,7 @@ public class TaskService {
         }
         if ("OVERSIZE_BAGGAGE_HANDLING".equals(request.getTaskFamily()) && sanitizedScene != null) {
             sanitizedScene.putIfAbsent("baggageId", "BAG-" + System.currentTimeMillis() % 1000000);
-            sanitizedScene.putIfAbsent("targetCounter", sanitizedScene.getOrDefault("targetLocation", "CHECKIN_WEST"));
+            sanitizedScene.putIfAbsent("targetCounter", sanitizedScene.getOrDefault("targetLocation", "OVERSIZE_CHECKIN"));
         }
 
         String sanitizedGoal = SceneParamsPrivacyGuard.sanitizeGoal(request.getTaskGoal());
@@ -844,7 +844,7 @@ public class TaskService {
                 changed = true;
             }
             if (isBlankParamValue(merged.get("targetCounter"))) {
-                merged.put("targetCounter", merged.getOrDefault("targetLocation", "CHECKIN_WEST"));
+                merged.put("targetCounter", merged.getOrDefault("targetLocation", "OVERSIZE_CHECKIN"));
                 changed = true;
             }
         }
@@ -1049,7 +1049,7 @@ public class TaskService {
 
         // 4. 构造场景参数（含柜台可选字段，SRS §5.6.3 / DEF-S3-120）
         String targetCounter = request.getTargetCounter() != null && !request.getTargetCounter().isBlank()
-                ? request.getTargetCounter().trim() : "CHECKIN_WEST";
+                ? request.getTargetCounter().trim() : "OVERSIZE_CHECKIN";
         String instructions = request.getHandlingInstructions() != null && !request.getHandlingInstructions().isBlank()
                 ? request.getHandlingInstructions().trim()
                 : "超规行李办理流程：1. 前往指定柜台办理称重核验；2. 打印并粘贴超规挂牌；3. 办理专属托运；4. 凭凭证通过安检。";

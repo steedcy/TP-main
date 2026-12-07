@@ -286,6 +286,34 @@ function formatParamSourceRef(source) {
 
 function formatParamValue(key, value, pois) {
   if (value == null) return '—'
+  if (key === 'baggageInfo') {
+    let parsed = value
+    if (typeof value === 'string') {
+      try { parsed = JSON.parse(value) } catch { parsed = null }
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      if (parsed.length != null && parsed.width != null && parsed.height != null) {
+        const parts = [`${parsed.length}×${parsed.width}×${parsed.height} cm`]
+        if (parsed.totalDimensionCm != null) {
+          parts.push(parsed.dimensionThresholdCm != null
+            ? `总尺寸 ${parsed.totalDimensionCm} cm（阈值 ${parsed.dimensionThresholdCm} cm）`
+            : `总尺寸 ${parsed.totalDimensionCm} cm`)
+        }
+        if (parsed.weight != null) {
+          parts.push(parsed.weightThresholdKg != null
+            ? `重 ${parsed.weight} kg（阈值 ${parsed.weightThresholdKg} kg）`
+            : `重 ${parsed.weight} kg`)
+        }
+        if (typeof parsed.isOversize === 'boolean') {
+          parts.push(`判定：${parsed.isOversize ? '超规' : '正常'}`)
+        }
+        return parts.join('，')
+      }
+      return Object.entries(parsed)
+        .map(([k, v]) => `${INPUT_PARAM_KEY_LABELS[k] || k}：${formatParamValue(k, v, pois)}`)
+        .join('；')
+    }
+  }
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (typeof value === 'number') return String(value)
   if (typeof value === 'string') {

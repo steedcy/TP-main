@@ -142,11 +142,11 @@
             <a-descriptions-item label="规划说明" :span="2">{{ planNote(pv) }}</a-descriptions-item>
           </a-descriptions>
           <p style="margin-top: 8px"><b>候选步骤：</b></p>
-          <a-table :dataSource="pv.planSteps" :columns="stepColumns" rowKey="stepSeq" size="small" :pagination="false">
+          <a-table :dataSource="pv.planSteps" :columns="stepColumns" rowKey="stepSeq" size="small" :pagination="false" :scroll="{ x: 1120 }">
             <template #bodyCell="{ column, record }">
               <template v-if="column.dataIndex === 'capabilityType'">{{ capabilityLabel(record.capabilityType) }}</template>
               <template v-else-if="column.dataIndex === 'inputParams'">
-                <div v-if="stepInputParamEntries(record).length" style="line-height: 1.6">
+                <div v-if="stepInputParamEntries(record).length" style="line-height: 1.6; word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap">
                   <div v-for="(item, idx) in stepInputParamEntries(record)" :key="idx">
                     <span style="color: #595959">{{ item.label }}：</span><span>{{ item.value }}</span>
                   </div>
@@ -779,15 +779,15 @@ const statusOptions = [
   { key: 'MANUAL_TERMINATED', label: '人工终止' }
 ]
 const stepColumns = [
-  { title: '步骤', dataIndex: 'stepSeq' },
-  { title: '步骤目标', dataIndex: 'stepGoal' },
-  { title: '所需能力', dataIndex: 'capabilityType', customRender: ({ text }) => capabilityLabel(text) },
-  { title: '输入参数', dataIndex: 'inputParams' },
-  { title: '参数来源', key: 'paramSource' },
-  { title: '候选设备', key: 'candidates' },
-  { title: '前置条件', dataIndex: 'precondition' },
-  { title: '完成条件', dataIndex: 'completionCondition' },
-  { title: '失败处理', dataIndex: 'failureHandling' }
+  { title: '步骤', dataIndex: 'stepSeq', width: 60 },
+  { title: '步骤目标', dataIndex: 'stepGoal', width: 170 },
+  { title: '所需能力', dataIndex: 'capabilityType', width: 110, customRender: ({ text }) => capabilityLabel(text) },
+  { title: '输入参数', dataIndex: 'inputParams', width: 240 },
+  { title: '参数来源', key: 'paramSource', width: 120 },
+  { title: '候选设备', key: 'candidates', width: 120 },
+  { title: '前置条件', dataIndex: 'precondition', width: 120 },
+  { title: '完成条件', dataIndex: 'completionCondition', width: 130 },
+  { title: '失败处理', dataIndex: 'failureHandling', width: 130 }
 ]
 
 function statusLabel(status) {

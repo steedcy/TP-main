@@ -1,6 +1,5 @@
 package com.airport.ai.task;
 
-import com.airport.ai.device.ParameterValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import java.util.*;
@@ -18,7 +17,11 @@ public class StepParameterResolver {
     public Map<String, Object> resolve(Long taskId, Long versionId, Map<String, Object> step) {
         try {
             if (!(step.get("paramMapping") instanceof List<?> mappings)) {
-                return step.get("inputParams") instanceof Map<?, ?> map ? (Map<String, Object>)map : Map.of();
+                Map<String, Object> raw = step.get("inputParams") instanceof Map<?, ?> map
+                        ? new LinkedHashMap<>((Map<String, Object>) map)
+                        : new LinkedHashMap<>();
+                enrichOversizeAlertBaggageInfo(versionId, step, raw);
+                return raw;
             }
             Task task = tasks.findById(taskId).orElseThrow();
             Map<String, Object> scene = mapper.readValue(task.getSceneParams(), Map.class);
@@ -44,5 +47,71 @@ public class StepParameterResolver {
             return result;
         } catch (IllegalArgumentException ex) { throw ex; }
         catch (Exception ex) { throw new IllegalArgumentException("步骤参数映射失败", ex); }
+    }
+
+    /**
+     * 自主规划模式下，CAP_OVERSIZE_ALERT 步骤在计划生成时尚未拿到前序步骤的实测数据，
+     * 模型可能生成不完整的占位 baggageInfo（缺 length/width/height/weight）。
+     * 实际下发前自动从同版本前序已完成的 CAP_BAGGAGE_MEASURE 步骤输出中回填真实测量结果。
+     */
+    @SuppressWarnings("unchecked")
+    private void enrichOversizeAlertBaggageInfo(Long versionId, Map<String, Object> step, Map<String, Object> params) {
+        if (versionId == null || step == null || !"CAP_OVERSIZE_ALERT".equals(step.get("capabilityType"))) {
+            return;
+        }
+        if (hasValidNumericBaggageInfo(params.get("baggageInfo"))) {
+            return;
+        }
+        Integer currentSeq = step.get("stepSeq") instanceof Number n ? n.intValue() : null;
+        List<TaskStepAssignment> prior = assignments.findByPlanVersionIdOrderByStepSeqAsc(versionId);
+        if (prior == null || prior.isEmpty()) return;
+        for (int i = prior.size() - 1; i >= 0; i--) {
+            TaskStepAssignment a = prior.get(i);
+            if (!"COMPLETED".equals(a.getStepStatus()) || a.getOutputParams() == null || a.getOutputParams().isBlank()) {
+                continue;
+            }
+            if (currentSeq != null && a.getStepSeq() != null && a.getStepSeq() >= currentSeq) {
+                continue;
+            }
+            try {
+                Map<String, Object> out = mapper.readValue(a.getOutputParams(), Map.class);
+                if (out == null) continue;
+                Object measuredBaggageInfo = out.get("baggageInfo");
+                if (hasValidNumericBaggageInfo(measuredBaggageInfo)) {
+                    params.put("baggageInfo", measuredBaggageInfo instanceof String s ? s : mapper.writeValueAsString(measuredBaggageInfo));
+                    return;
+                }
+                if (hasValidNumericBaggageInfo(out)) {
+                    params.put("baggageInfo", mapper.writeValueAsString(out));
+                    return;
+                }
+            } catch (Exception ignored) {
+                // Skip non-JSON or unrelated step output
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean hasValidNumericBaggageInfo(Object candidate) {
+        if (candidate == null) return false;
+        Map<?, ?> map = null;
+        if (candidate instanceof Map<?, ?> m) {
+            map = m;
+        } else if (candidate instanceof String s && !s.isBlank()) {
+            try {
+                Object parsed = mapper.readValue(s, Object.class);
+                if (parsed instanceof Map<?, ?> m) map = m;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+        if (map == null) return false;
+        for (String field : List.of("length", "width", "height", "weight")) {
+            Object v = map.get(field);
+            if (!(v instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() < 0) {
+                return false;
+            }
+        }
+        return true;
     }
 }
