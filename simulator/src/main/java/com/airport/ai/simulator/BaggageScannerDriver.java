@@ -32,6 +32,31 @@ public class BaggageScannerDriver implements CapabilityDriver {
         double width = properties.getBaggageWidthCm();
         double height = properties.getBaggageHeightCm();
         double weight = properties.getBaggageWeightKg();
+
+        Double explicitLength = positiveNumber(input.get("length"));
+        Double explicitWidth = positiveNumber(input.get("width"));
+        Double explicitHeight = positiveNumber(input.get("height"));
+        Double explicitWeight = positiveNumber(input.get("weight"));
+        if (explicitLength != null || explicitWidth != null || explicitHeight != null || explicitWeight != null) {
+            length = explicitLength != null ? explicitLength : 55.0;
+            width = explicitWidth != null ? explicitWidth : 40.0;
+            height = explicitHeight != null ? explicitHeight : 20.0;
+            weight = explicitWeight != null ? explicitWeight : 10.0;
+        } else if (input.get("expectedOversize") instanceof Boolean expected) {
+            if (expected) {
+                if (length + width + height <= 158 && weight <= 32) {
+                    length = 80;
+                    width = 55;
+                    height = 35;
+                    weight = 35;
+                }
+            } else {
+                length = 55;
+                width = 40;
+                height = 20;
+                weight = 10;
+            }
+        }
         double totalDimension = length + width + height;
         boolean oversize = totalDimension > 158 || weight > 32;
         Map<String, Object> result = new java.util.LinkedHashMap<>(Map.of("length", length, "width", width, "height", height, "weight", weight,
@@ -81,5 +106,20 @@ public class BaggageScannerDriver implements CapabilityDriver {
             throw new IllegalArgumentException(field + "范围必须为" + min + "~" + max);
         }
         return number.intValue();
+    }
+
+    private Double positiveNumber(Object value) {
+        if (value instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue() > 0) {
+            return n.doubleValue();
+        }
+        if (value instanceof String s && !s.isBlank()) {
+            try {
+                double parsed = Double.parseDouble(s.trim());
+                if (Double.isFinite(parsed) && parsed > 0) return parsed;
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 }

@@ -214,8 +214,8 @@ public final class SimulatorFastMain {
                         return;
                     }
                     case "/control/baggage-sample" -> {
-                        Map<String, String> body = readJson(exchange, new TypeReference<>() {});
-                        sendJson(exchange, 200, runtime.setBaggageSample(body.get("sample")));
+                        Map<String, Object> body = readJson(exchange, new TypeReference<>() {});
+                        sendJson(exchange, 200, runtime.setBaggageSample(body));
                         return;
                     }
                     default -> { }

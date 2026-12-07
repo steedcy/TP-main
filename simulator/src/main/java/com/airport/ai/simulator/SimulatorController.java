@@ -84,9 +84,9 @@ public class SimulatorController {
         authenticate(request); runtime.setExecutionDelay(milliseconds); return Map.of("milliseconds",milliseconds);
     }
     @PostMapping("/control/baggage-sample")
-    public Map<String, Object> baggageSample(@RequestBody Map<String, String> body, HttpServletRequest request) {
+    public Map<String, Object> baggageSample(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         authenticate(request);
-        try { return runtime.setBaggageSample(body.get("sample")); }
+        try { return runtime.setBaggageSample(body); }
         catch (IllegalArgumentException ex) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage()); }
     }
 

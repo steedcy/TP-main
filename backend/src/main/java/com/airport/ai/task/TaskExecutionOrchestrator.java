@@ -485,6 +485,9 @@ public class TaskExecutionOrchestrator {
                         + "，业务意图: " + step.get("stepGoal"));
 
         try {
+            if ("CAP_BAGGAGE_MEASURE".equals(step.get("capabilityType")) && task != null) {
+                syncBaggageSimulatorSample(task, agent);
+            }
             deviceAgentMessagingService.executeCapability(agent.getAgentCode(), assignment.getExecuteCommandId(),
                     assignment.getTaskId(), assignment.getStepSeq(), String.valueOf(step.get("capabilityType")),
                     assignment.getRetryCount(), resolvedParams);
@@ -1225,6 +1228,103 @@ public class TaskExecutionOrchestrator {
 
     private Map<String, Object> resolveExecutionParams(Long taskId, Long planVersionId, Map<String, Object> step) {
         return parameterResolver.resolve(taskId, planVersionId, step);
+    }
+
+    private void syncBaggageSimulatorSample(Task task, DeviceAgent agent) {
+        if (deviceAdapterClient == null || agent == null || agent.getDeviceId() == null) return;
+        Device device = deviceMapper.findById(agent.getDeviceId()).orElse(null);
+        if (device == null || !Boolean.TRUE.equals(device.getIsSimulator())
+                || !"BAGGAGE_SCANNER".equals(device.getSimulatedDeviceType())) {
+            return;
+        }
+        Map<String, Object> hints = new LinkedHashMap<>();
+        applyGoalBaggageHints(task, hints);
+        if (hints.isEmpty()) return;
+        if (hints.containsKey("expectedOversize")) {
+            boolean over = Boolean.TRUE.equals(hints.remove("expectedOversize"));
+            hints.put("sample", over ? "OVERSIZE" : "NORMAL");
+        }
+        try {
+            deviceAdapterClient.setSimulatorBaggageSample(device, hints);
+        } catch (Exception ignored) {
+            // 仅在仿真体支持样本控制接口时同步，不影响真实设备或测试桩
+        }
+    }
+
+    private static final java.util.regex.Pattern DIM_TRIPLE_PATTERN = java.util.regex.Pattern.compile(
+            "(\\d+(?:\\.\\d+)?)\\s*[×xX*]\\s*(\\d+(?:\\.\\d+)?)\\s*[×xX*]\\s*(\\d+(?:\\.\\d+)?)\\s*(?:cm|厘米)?",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern LENGTH_PATTERN = java.util.regex.Pattern.compile("长\\s*(\\d+(?:\\.\\d+)?)\\s*(?:cm|厘米)?");
+    private static final java.util.regex.Pattern WIDTH_PATTERN = java.util.regex.Pattern.compile("宽\\s*(\\d+(?:\\.\\d+)?)\\s*(?:cm|厘米)?");
+    private static final java.util.regex.Pattern HEIGHT_PATTERN = java.util.regex.Pattern.compile("高\\s*(\\d+(?:\\.\\d+)?)\\s*(?:cm|厘米)?");
+    private static final java.util.regex.Pattern WEIGHT_PATTERN = java.util.regex.Pattern.compile(
+            "(?:重量|重|约重)?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:kg|公斤|千克)",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private void applyGoalBaggageHints(Task task, Map<String, Object> target) {
+        Map<String, Object> scene = fromJsonMap(task.getSceneParams());
+        for (String key : List.of("length", "width", "height", "weight")) {
+            Double val = asPositiveDouble(scene.get(key));
+            if (val != null) {
+                target.putIfAbsent(key, val);
+            }
+        }
+        String goal = task.getTaskGoal() == null ? "" : task.getTaskGoal();
+        if (!goal.isBlank()) {
+            var triple = DIM_TRIPLE_PATTERN.matcher(goal);
+            if (triple.find()) {
+                target.putIfAbsent("length", Double.parseDouble(triple.group(1)));
+                target.putIfAbsent("width", Double.parseDouble(triple.group(2)));
+                target.putIfAbsent("height", Double.parseDouble(triple.group(3)));
+            } else {
+                putRegexDoubleIfAbsent(target, "length", LENGTH_PATTERN, goal);
+                putRegexDoubleIfAbsent(target, "width", WIDTH_PATTERN, goal);
+                putRegexDoubleIfAbsent(target, "height", HEIGHT_PATTERN, goal);
+            }
+            putRegexDoubleIfAbsent(target, "weight", WEIGHT_PATTERN, goal);
+        }
+
+        boolean hasNumeric = target.containsKey("length") || target.containsKey("width")
+                || target.containsKey("height") || target.containsKey("weight");
+        if (!hasNumeric) {
+            if (scene.get("isOversize") instanceof Boolean b) {
+                target.putIfAbsent("expectedOversize", b);
+            } else if (!goal.isBlank()) {
+                if (goal.contains("未超规") || goal.contains("非超规") || goal.contains("不超规")
+                        || goal.contains("没有超规") || goal.contains("尺寸正常") || goal.contains("重量正常")
+                        || goal.contains("合规行李") || goal.contains("正常行李")) {
+                    target.putIfAbsent("expectedOversize", Boolean.FALSE);
+                } else if (goal.contains("超规") || goal.contains("超重") || goal.contains("超大")
+                        || goal.contains("超标") || goal.contains("超出规定") || goal.contains("超过标准")) {
+                    target.putIfAbsent("expectedOversize", Boolean.TRUE);
+                }
+            }
+        }
+    }
+
+    private static void putRegexDoubleIfAbsent(Map<String, Object> target, String key,
+                                               java.util.regex.Pattern pattern, String text) {
+        if (target.containsKey(key)) return;
+        var m = pattern.matcher(text);
+        if (m.find()) {
+            try {
+                double v = Double.parseDouble(m.group(1));
+                if (Double.isFinite(v) && v > 0) target.put(key, v);
+            } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    private static Double asPositiveDouble(Object value) {
+        if (value instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue() > 0) {
+            return n.doubleValue();
+        }
+        if (value instanceof String s && !s.isBlank()) {
+            try {
+                double v = Double.parseDouble(s.trim());
+                if (Double.isFinite(v) && v > 0) return v;
+            } catch (NumberFormatException ignored) {}
+        }
+        return null;
     }
 
     private boolean hasPriorRobotMovement(Long planVersionId, Integer stepSeq) {

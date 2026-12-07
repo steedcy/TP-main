@@ -69,6 +69,39 @@ public class SimulatorRuntime {
         }
     }
 
+    /** Named fictional fixtures for the two baggage decision branches, plus custom dimensions/weight. */
+    public synchronized Map<String, Object> setBaggageSample(Map<String, Object> body) {
+        if (!"BAGGAGE_SCANNER".equals(properties.getSimulatedDeviceType()))
+            throw new IllegalArgumentException("仅行李测量仿真体可切换样本");
+        if (body == null) throw new IllegalArgumentException("请求体不能为空");
+        Double l = positiveDouble(body.get("length"));
+        Double w = positiveDouble(body.get("width"));
+        Double h = positiveDouble(body.get("height"));
+        Double kg = positiveDouble(body.get("weight"));
+        if (l != null || w != null || h != null || kg != null) {
+            properties.setBaggageLengthCm(l != null ? l : 55.0);
+            properties.setBaggageWidthCm(w != null ? w : 40.0);
+            properties.setBaggageHeightCm(h != null ? h : 20.0);
+            properties.setBaggageWeightKg(kg != null ? kg : 10.0);
+            return Map.of("sample", "CUSTOM", "length", properties.getBaggageLengthCm(),
+                    "width", properties.getBaggageWidthCm(), "height", properties.getBaggageHeightCm(),
+                    "weight", properties.getBaggageWeightKg());
+        }
+        Object sample = body.get("sample");
+        return setBaggageSample(sample == null ? null : String.valueOf(sample));
+    }
+
+    private static Double positiveDouble(Object value) {
+        if (value instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue() > 0) return n.doubleValue();
+        if (value instanceof String s && !s.isBlank()) {
+            try {
+                double v = Double.parseDouble(s.trim());
+                if (Double.isFinite(v) && v > 0) return v;
+            } catch (NumberFormatException ignored) {}
+        }
+        return null;
+    }
+
     /** Named fictional fixtures for the two baggage decision branches. */
     public synchronized Map<String, Object> setBaggageSample(String sample) {
         if (!"BAGGAGE_SCANNER".equals(properties.getSimulatedDeviceType()))

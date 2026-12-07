@@ -135,6 +135,11 @@ public class DeviceAdapterClient {
                 java.util.Map.of("scenarioResult", scenarioResult), java.util.Map.class);
     }
 
+    public void setSimulatorBaggageSample(Device device, java.util.Map<String, Object> sampleBody) {
+        exchange(device, "/device-api/v1/control/baggage-sample", HttpMethod.POST,
+                sampleBody, java.util.Map.class);
+    }
+
     private <T> T exchange(Device device, String path, HttpMethod method, Object body, Class<T> responseType) {
         try {
             ResponseEntity<T> response = restTemplate.exchange(URI.create(endpoint(device, path)), method,

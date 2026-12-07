@@ -5,7 +5,7 @@ import { useAuthStore } from '../store/auth'
 
 const request = axios.create({
   baseURL: '/api/v1',
-  timeout: 65000 // 略大于规划模型60秒超时约束，避免代理层提前断开（对应部署实施手册6.3节）
+  timeout: 125000 // 覆盖目标理解(60s)+计划生成(60s)两阶段串行及故障切换耗时，避免提前断开
 })
 
 request.interceptors.request.use((config) => {

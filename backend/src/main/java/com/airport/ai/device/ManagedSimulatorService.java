@@ -135,6 +135,12 @@ public class ManagedSimulatorService implements AutoCloseable {
                 environment.put("SIMULATOR_ZONE", device.getAreaCode());
                 environment.put("SIMULATOR_HEARTBEAT_INTERVAL_SECONDS", String.valueOf(device.getStatusReportInterval()));
                 environment.put("SIMULATOR_MIN_ROUTE_DURATION_MS", "5500");
+                if ("BAGGAGE_SCANNER".equals(device.getSimulatedDeviceType())) {
+                    environment.put("SIMULATOR_BAGGAGE_LENGTH_CM", "80");
+                    environment.put("SIMULATOR_BAGGAGE_WIDTH_CM", "55");
+                    environment.put("SIMULATOR_BAGGAGE_HEIGHT_CM", "35");
+                    environment.put("SIMULATOR_BAGGAGE_WEIGHT_KG", "35");
+                }
                 builder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(
                         logs.resolve(device.getDeviceCode() + ".log").toFile()));
                 Process process = builder.start();

@@ -60,13 +60,13 @@ class MultiModelPlanningConfigTest {
         Map<String, Object> view = svc.currentView();
         assertEquals("AUTO_FAILOVER", view.get("activeMode"));
         List<Map<String, Object>> models = (List<Map<String, Object>>) view.get("models");
-        assertEquals(5, models.size());
-        assertEquals(List.of("MiniMax/MiniMax-M4", "qwen4-max", "kimi-k3.1-pro", "deepseek-v4.1-flash", "gpt-6.1-sol"),
+        assertEquals(4, models.size());
+        assertEquals(List.of("qwen4-max", "kimi-k3.1-pro", "deepseek-v4.1-flash", "gpt-6.1-sol"),
                 models.stream().map(m -> m.get("model")).toList());
         assertEquals("https://maas.qianwenaiapi.com/compatible-mode/v1", models.get(0).get("baseUrl"));
         assertEquals("sk****99", models.get(0).get("apiKeyMasked"));
-        assertEquals("https://ai.axuremart.com/v1", models.get(4).get("baseUrl"));
-        assertEquals("sk****55", models.get(4).get("apiKeyMasked"));
+        assertEquals("https://ai.axuremart.com/v1", models.get(3).get("baseUrl"));
+        assertEquals("sk****55", models.get(3).get("apiKeyMasked"));
         assertFalse(models.stream().anyMatch(m -> "kimi-k2.6".equals(m.get("model"))));
         assertTrue(svc.hasLiveModelKey());
     }
