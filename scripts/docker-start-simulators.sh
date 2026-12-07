@@ -48,16 +48,42 @@ if [[ -f "${REPO_DIR}/.env" ]]; then
   set +a
 fi
 
+PASS_SOURCE=""
+if [[ -n "${ADMIN_PASS}" ]]; then
+  PASS_SOURCE="命令行 --password"
+elif [[ -n "${SIM_ADMIN_PASSWORD:-}" ]]; then
+  ADMIN_PASS="${SIM_ADMIN_PASSWORD}"
+  PASS_SOURCE=".env (SIM_ADMIN_PASSWORD)"
+elif [[ -n "${ADMIN_PASSWORD:-}" ]]; then
+  ADMIN_PASS="${ADMIN_PASSWORD}"
+  PASS_SOURCE=".env (ADMIN_PASSWORD)"
+fi
+
 BASE_URL="${BASE_URL:-http://127.0.0.1:${BACKEND_PORT:-8080}}"
 ADMIN_USER="${ADMIN_USER:-${SIM_ADMIN_USERNAME:-admin}}"
-ADMIN_PASS="${ADMIN_PASS:-${SIM_ADMIN_PASSWORD:-${ADMIN_PASSWORD:-}}}"
+# 兼容 .env / user.md 可能存在的 Windows CRLF 换行符
+ADMIN_USER="${ADMIN_USER%$'\r'}"
+ADMIN_PASS="${ADMIN_PASS%$'\r'}"
 
 if [[ -z "${ADMIN_PASS}" && -f "${REPO_DIR}/user.md" ]]; then
-  ADMIN_PASS="$(grep -E "admin|系统管理员" "${REPO_DIR}/user.md" | head -n1 | sed -E 's/.*[:：][[:space:]]*([^[:space:]]+).*/\1/' || true)"
+  # 优先解析 Markdown 表格行：|角色|账号|密码|...
+  user_md_line="$(tr -d '\r' < "${REPO_DIR}/user.md" | grep -E "^[[:space:]]*\|.*(\|${ADMIN_USER}\||系统管理员)" | head -n1 || true)"
+  if [[ -n "${user_md_line}" ]]; then
+    ADMIN_PASS="$(printf '%s\n' "${user_md_line}" | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}')"
+    [[ -n "${ADMIN_PASS}" ]] && PASS_SOURCE="user.md (表格)"
+  fi
+  # 回退兼容 key: value / key：value 格式
+  if [[ -z "${ADMIN_PASS}" ]]; then
+    user_md_kv="$(tr -d '\r' < "${REPO_DIR}/user.md" | grep -E "admin|系统管理员" | grep -E "[:：]" | head -n1 || true)"
+    if [[ -n "${user_md_kv}" ]]; then
+      ADMIN_PASS="$(printf '%s\n' "${user_md_kv}" | sed -E 's/.*[:：][[:space:]]*([^[:space:]]+).*/\1/')"
+      [[ -n "${ADMIN_PASS}" ]] && PASS_SOURCE="user.md (键值)"
+    fi
+  fi
 fi
 
 if [[ -z "${ADMIN_PASS}" ]]; then
-  die "未提供管理员密码。请在 ${REPO_DIR}/.env 中配置 SIM_ADMIN_PASSWORD=<密码>，或传入 --password <密码>。"
+  die "未提供管理员密码。请在 ${REPO_DIR}/.env 中配置 SIM_ADMIN_PASSWORD='<密码>'，或传入 --password '<密码>'。"
 fi
 
 PYTHON_BIN=""
@@ -69,7 +95,7 @@ for cand in "$(command -v python3 2>/dev/null || true)" /usr/bin/python3 /usr/lo
 done
 [[ -n "${PYTHON_BIN}" ]] || die "未找到 python3，请先安装：yum install -y python3"
 
-export BASE_URL ADMIN_USER ADMIN_PASS WAIT_ONLINE TIMEOUT_SEC REISSUE_TOKENS
+export BASE_URL ADMIN_USER ADMIN_PASS PASS_SOURCE REPO_DIR WAIT_ONLINE TIMEOUT_SEC REISSUE_TOKENS
 
 "${PYTHON_BIN}" - <<'PYEOF'
 import json
@@ -100,7 +126,21 @@ def req(path, payload=None, token=None, method=None):
         body = e.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {e.code}: {body}") from e
 
-login_res = req("/auth/login", {"username": user, "password": password})
+try:
+    login_res = req("/auth/login", {"username": user, "password": password})
+except RuntimeError as ex:
+    if "HTTP 401" in str(ex) or "HTTP 403" in str(ex):
+        pass_source = os.environ.get("PASS_SOURCE", "未知来源")
+        repo_dir = os.environ.get("REPO_DIR", "/opt/airport-ai/repo")
+        print(
+            f"[ERROR] 管理员登录失败（账号: {user}，密码来源: {pass_source}）：{ex}\n"
+            f"        请检查 {repo_dir}/.env 中的 SIM_ADMIN_PASSWORD 是否与当前数据库中的 {user} 密码一致"
+            f"（若密码含 $ 等特殊字符请用单引号包裹，例如 SIM_ADMIN_PASSWORD='...'），\n"
+            f"        或手动执行：sudo bash {repo_dir}/scripts/docker-start-simulators.sh --password '<实际密码>'",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    raise
 token = login_res.get("data", {}).get("accessToken")
 if not token:
     raise SystemExit(f"登录失败: {login_res}")
