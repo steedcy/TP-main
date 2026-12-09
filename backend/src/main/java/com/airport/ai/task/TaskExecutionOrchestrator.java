@@ -44,8 +44,6 @@ public class TaskExecutionOrchestrator {
     private TerminalMapMapper terminalMapMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SpatialRuleConfig spatialRuleConfig;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.airport.ai.device.DeviceAdapterClient deviceAdapterClient;
     @org.springframework.beans.factory.annotation.Value("${app.device.fixed-device-strict-zone:true}")
     private boolean fixedDeviceStrictZone = true;
     @org.springframework.beans.factory.annotation.Value("${app.device.fixed-max-service-distance:650}")
@@ -1005,9 +1003,9 @@ public class TaskExecutionOrchestrator {
                 device.setPositionY(pos.y());
                 device.setUpdatedAt(LocalDateTime.now());
                 deviceMapper.update(device);
-                if (deviceAdapterClient != null && device.getAccessEndpoint() != null && !device.getAccessEndpoint().isBlank()) {
+                if (deviceAgentMessagingService != null && device.getAccessEndpoint() != null && !device.getAccessEndpoint().isBlank()) {
                     try {
-                        deviceAdapterClient.updateSimulatorLocation(device, pos.x(), pos.y(), pos.areaCode());
+                        deviceAgentMessagingService.syncSimulatorLocation(device, pos.x(), pos.y(), pos.areaCode());
                     } catch (Exception ignored) {
                     }
                 }
@@ -1251,7 +1249,7 @@ public class TaskExecutionOrchestrator {
     }
 
     private void syncBaggageSimulatorSample(Task task, DeviceAgent agent) {
-        if (deviceAdapterClient == null || agent == null || agent.getDeviceId() == null) return;
+        if (deviceAgentMessagingService == null || agent == null || agent.getDeviceId() == null) return;
         Device device = deviceMapper.findById(agent.getDeviceId()).orElse(null);
         if (device == null || !Boolean.TRUE.equals(device.getIsSimulator())
                 || !"BAGGAGE_SCANNER".equals(device.getSimulatedDeviceType())) {
@@ -1265,7 +1263,7 @@ public class TaskExecutionOrchestrator {
             hints.put("sample", over ? "OVERSIZE" : "NORMAL");
         }
         try {
-            deviceAdapterClient.setSimulatorBaggageSample(device, hints);
+            deviceAgentMessagingService.syncSimulatorBaggageSample(device, hints);
         } catch (Exception ignored) {
             // 仅在仿真体支持样本控制接口时同步，不影响真实设备或测试桩
         }
@@ -1488,13 +1486,13 @@ public class TaskExecutionOrchestrator {
         if (raw == null) return null;
         String text = String.valueOf(raw).trim();
         if (text.isEmpty() || text.startsWith("TEMPLATE_INPUT.")) return null;
+        Map<String, Object> direct = index.get(text.toUpperCase());
+        if (direct != null) return direct;
         String normalized = TerminalLocationNormalizer.normalize(text);
         if (normalized != null) {
             Map<String, Object> byNorm = index.get(normalized.toUpperCase());
             if (byNorm != null) return byNorm;
         }
-        Map<String, Object> direct = index.get(text.toUpperCase());
-        if (direct != null) return direct;
         int open = text.indexOf('('), close = text.indexOf(')', open + 1);
         if (open < 0) { open = text.indexOf('（'); close = text.indexOf('）', open + 1); }
         if (open >= 0 && close > open + 1) {

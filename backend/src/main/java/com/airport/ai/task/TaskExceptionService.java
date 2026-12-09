@@ -404,16 +404,6 @@ public class TaskExceptionService {
         taskEventService.append(task.getId(), "REPLANNING_TRIGGERED", "SYSTEM", null,
                 "步骤" + stepSeq + "恢复失败且计划不可继续，重新规划机会未用，触发5.5.4局部重新规划");
         replanningService.replan(task.getId(), stepSeq, exception.getExceptionType() + ": " + exception.getReasonCode());
-        Task refreshed = taskMapper.findById(task.getId()).orElse(task);
-        if (refreshed.getStatus() == TaskStatus.EXECUTING || refreshed.getStatus() == TaskStatus.PLANNING
-                || refreshed.getStatus() == TaskStatus.PENDING_ASSIGNMENT) {
-            refreshed.setStatus(TaskStatus.PENDING_MANUAL);
-            refreshed.setFailureReason("步骤" + stepSeq + "分配或执行异常且无法继续，转人工处理");
-            refreshed.setUpdatedAt(LocalDateTime.now());
-            taskMapper.update(refreshed);
-            taskEventService.append(task.getId(), "TASK_PENDING_MANUAL", "SYSTEM", "ERR_REPLAN_FALLBACK_MANUAL",
-                    refreshed.getFailureReason());
-        }
     }
 
     private boolean isPlanContinuable(Task task, Integer stepSeq) {

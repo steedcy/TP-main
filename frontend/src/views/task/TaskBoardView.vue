@@ -92,6 +92,7 @@
             :show-collab-links="showCollabLinks"
             :show-device-bubbles="showDeviceBubbles"
             :pick-passenger-mode="pickPassengerMode"
+            :disable-marker-transition="mode === 'playback'"
             @cursor-move="cursorPos = $event"
             @pick-passenger="handlePickPassenger"
             @poi-click="handlePoiClick"
@@ -498,7 +499,9 @@ const playbackPhaseElapsedMs = ref(0)
 const liveBubbleFirstSeen = reactive({})
 const liveNow = ref(Date.now())
 let liveTimer = null
-let playbackTimer = null
+let playbackRafId = null
+let playbackLastTs = 0
+let playbackSingleStep = false
 
 const quickModalOpen = ref(false)
 const quickSubmitting = ref(false)
@@ -621,10 +624,10 @@ const effectivePassengerPoint = computed(() => {
       }
     }
   } else if (mode.value === 'playback' && currentTask.value && playbackStep.value >= 5) {
-    const escortIndices = mergedSteps.value
-      .map((s, idx) => (s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION' ? idx : -1))
-      .filter(idx => idx >= 0)
-    if (escortIndices.length === 0) return basePoint
+    const robotSteps = mergedSteps.value
+      .map((s, idx) => (s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION' ? { s, idx } : null))
+      .filter(Boolean)
+    if (robotSteps.length === 0) return basePoint
 
     const returnFrame = 5 + mergedSteps.value.length
     if (playbackStep.value >= returnFrame || playbackPhase.value === 'RETURN' || playbackPhase.value === 'DONE') {
@@ -633,25 +636,39 @@ const effectivePassengerPoint = computed(() => {
     }
 
     const activeIdx = Math.min(mergedSteps.value.length - 1, playbackStep.value - 5)
-    const escortPos = escortIndices.indexOf(activeIdx)
+    const activeStep = mergedSteps.value[activeIdx]
     const legs = routeLegs.value
 
-    if (escortPos >= 0 && legs.length > 0) {
-      const legPts = legs[Math.min(escortPos, legs.length - 1)] || routeInfo.value?.points || []
+    // 若当前步骤仅是机器人赴起点会合（如特殊旅客步骤3），旅客停留在起点等待
+    if (isPickupNavStep(activeStep, activeIdx)) {
+      return {
+        x: basePoint.x,
+        y: basePoint.y,
+        label: playbackPhase.value === 'DWELL' ? '机器人已到达会合点' : '等待机器人前来会合'
+      }
+    }
+
+    const moveIndices = robotSteps
+      .filter(({ s, idx }) => !isPickupNavStep(s, idx))
+      .map(({ idx }) => idx)
+    const movePos = moveIndices.indexOf(activeIdx)
+
+    if (movePos >= 0 && legs.length > 0) {
+      const legPts = legs[Math.min(movePos, legs.length - 1)] || routeInfo.value?.points || []
       if (legPts.length >= 2) {
         if (playbackPhase.value === 'BUBBLE' || playbackPhase.value === 'APPROACH') {
           const startPt = legPts[0]
           return {
-            x: Math.round(startPt.x),
-            y: Math.round(startPt.y),
-            label: escortPos === 0 ? '等待机器人前来会合' : `在 ${startPt.label || '途经点位'} 等待继续陪同`
+            x: startPt.x,
+            y: startPt.y,
+            label: movePos === 0 ? '等待机器人前来会合' : `在 ${startPt.label || '途经点位'} 等待继续陪同`
           }
         }
         if (playbackPhase.value === 'DWELL') {
           const endPt = legPts[legPts.length - 1]
           return {
-            x: Math.round(endPt.x),
-            y: Math.round(endPt.y),
+            x: endPt.x,
+            y: endPt.y,
             label: `已到达 ${endPt.label || '目标点位'}`
           }
         }
@@ -665,17 +682,27 @@ const effectivePassengerPoint = computed(() => {
       }
     }
 
-    const completedEscorts = mergedSteps.value.slice(0, activeIdx).filter(
-      s => s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION'
-    ).length
-    if (completedEscorts > 0 && legs.length > 0) {
-      const legPts = legs[Math.min(completedEscorts - 1, legs.length - 1)]
+    const completedMoves = moveIndices.filter(idx => idx < activeIdx).length
+    if (completedMoves > 0 && legs.length > 0) {
+      const legPts = legs[Math.min(completedMoves - 1, legs.length - 1)]
       const endPt = legPts[legPts.length - 1]
-      return { x: Math.round(endPt.x), y: Math.round(endPt.y), label: `已到达 ${endPt.label || '途经点位'}` }
+      return { x: endPt.x, y: endPt.y, label: `已到达 ${endPt.label || '途经点位'}` }
     }
   }
   return basePoint
 })
+
+function isPickupNavStep(step, stepIdx) {
+  if (!step || step.capabilityType !== 'CAP_NAVIGATION') return false
+  const hasLaterRobotStep = mergedSteps.value.slice(stepIdx + 1).some(
+    s => s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION'
+  )
+  if (!hasLaterRobotStep) return false
+  const target = resolveLocation(step.inputParams?.targetLocation, pois.value, devices.value)
+  const base = passengerBasePoint.value
+  if (!target || !base) return false
+  return Math.hypot(target.x - base.x, target.y - base.y) <= 35
+}
 
 function polylineLength(points) {
   if (!points || points.length < 2) return 0
@@ -688,21 +715,21 @@ function polylineLength(points) {
 
 function samplePolylineByDist(points, dist) {
   if (!points || points.length === 0) return { x: 0, y: 0 }
-  if (dist <= 0 || points.length === 1) return { x: Math.round(points[0].x), y: Math.round(points[0].y) }
+  if (dist <= 0 || points.length === 1) return { x: Number(points[0].x), y: Number(points[0].y) }
   let remain = dist
   for (let i = 1; i < points.length; i++) {
     const seg = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
     if (remain <= seg || i === points.length - 1) {
       const t = seg > 0 ? Math.min(1, remain / seg) : 0
       return {
-        x: Math.round(points[i - 1].x + (points[i].x - points[i - 1].x) * t),
-        y: Math.round(points[i - 1].y + (points[i].y - points[i - 1].y) * t)
+        x: Math.round((points[i - 1].x + (points[i].x - points[i - 1].x) * t) * 10) / 10,
+        y: Math.round((points[i - 1].y + (points[i].y - points[i - 1].y) * t) * 10) / 10
       }
     }
     remain -= seg
   }
   const last = points[points.length - 1]
-  return { x: Math.round(last.x), y: Math.round(last.y) }
+  return { x: Number(last.x), y: Number(last.y) }
 }
 
 function projectDistOnPolyline(points, px, py) {
@@ -806,21 +833,38 @@ const effectiveDevices = computed(() => {
       return d
     }
 
-    const escortPos = escortIndices.indexOf(activeIdx)
-    if (escortPos < 0 || legs.length === 0) return d
-    const legPts = legs[Math.min(escortPos, legs.length - 1)] || fullRoute
+    const pickupStep = isPickupNavStep(curStep, activeIdx)
+    if (pickupStep) {
+      if (playbackPhase.value === 'BUBBLE') {
+        return { ...d, location: { ...(d.location || {}), x: defaultPos.x, y: defaultPos.y } }
+      }
+      if (playbackPhase.value === 'APPROACH' && approachPts.length >= 2) {
+        const len = polylineLength(approachPts)
+        const duration = Math.max(1800, len * 5)
+        const t = Math.max(0, Math.min(1, playbackPhaseElapsedMs.value / duration))
+        const pt = samplePolylineByDist(approachPts, t * len)
+        return { ...d, location: { ...(d.location || {}), x: pt.x, y: pt.y } }
+      }
+      return { ...d, location: { ...(d.location || {}), x: basePoint.x, y: basePoint.y } }
+    }
+
+    const moveIndices = escortIndices.filter(idx => !isPickupNavStep(mergedSteps.value[idx], idx))
+    const movePos = moveIndices.indexOf(activeIdx)
+    const hasPriorPickup = escortIndices.some(idx => idx < activeIdx && isPickupNavStep(mergedSteps.value[idx], idx))
+    if (movePos < 0 || legs.length === 0) return d
+    const legPts = legs[Math.min(movePos, legs.length - 1)] || fullRoute
     if (legPts.length < 2) return d
 
     if (playbackPhase.value === 'BUBBLE') {
-      if (escortPos === 0) {
+      if (movePos === 0 && !hasPriorPickup) {
         // 第1步展示气泡期间，机器人仍在默认待命点准备出发
         return { ...d, location: { ...(d.location || {}), x: defaultPos.x, y: defaultPos.y } }
       }
       const startPt = legPts[0]
-      return { ...d, location: { ...(d.location || {}), x: Math.round(startPt.x), y: Math.round(startPt.y) } }
+      return { ...d, location: { ...(d.location || {}), x: startPt.x, y: startPt.y } }
     }
 
-    if (playbackPhase.value === 'APPROACH' && escortPos === 0 && approachPts.length >= 2) {
+    if (playbackPhase.value === 'APPROACH' && movePos === 0 && !hasPriorPickup && approachPts.length >= 2) {
       const len = polylineLength(approachPts)
       const duration = Math.max(1800, len * 5)
       const t = Math.max(0, Math.min(1, playbackPhaseElapsedMs.value / duration))
@@ -830,7 +874,7 @@ const effectiveDevices = computed(() => {
 
     if (playbackPhase.value === 'DWELL') {
       const endPt = legPts[legPts.length - 1]
-      return { ...d, location: { ...(d.location || {}), x: Math.round(endPt.x), y: Math.round(endPt.y) } }
+      return { ...d, location: { ...(d.location || {}), x: endPt.x, y: endPt.y } }
     }
 
     if (playbackPhase.value === 'MOVE') {
@@ -857,7 +901,13 @@ const effectiveViaPoint = computed(() => {
       if (firstTarget && firstTarget !== destCode) via = firstTarget
     }
   }
-  return via ? resolveLocation(via, pois.value, devices.value) : null
+  const resolved = via ? resolveLocation(via, pois.value, devices.value) : null
+  if (!resolved) return null
+  const base = passengerBasePoint.value
+  const dest = effectiveDestPoint.value
+  if (base && Math.hypot(resolved.x - base.x, resolved.y - base.y) <= 25) return null
+  if (dest && Math.hypot(resolved.x - dest.x, resolved.y - dest.y) <= 25) return null
+  return resolved
 })
 
 const effectiveDestPoint = computed(() => {
@@ -1362,22 +1412,27 @@ function getPlaybackLegMetrics(activeIdx) {
   const escortIndices = mergedSteps.value
     .map((s, idx) => (s.capabilityType === 'CAP_ESCORT' || s.capabilityType === 'CAP_NAVIGATION' ? idx : -1))
     .filter(idx => idx >= 0)
-  const escortPos = escortIndices.indexOf(activeIdx)
   const step = mergedSteps.value[activeIdx]
-  const isRobotStep = escortPos >= 0
+  const isRobotStep = escortIndices.includes(activeIdx)
+  const pickupOnly = isPickupNavStep(step, activeIdx)
+  const moveIndices = escortIndices.filter(idx => !isPickupNavStep(mergedSteps.value[idx], idx))
+  const movePos = moveIndices.indexOf(activeIdx)
+  const hasPriorPickup = escortIndices.some(idx => idx < activeIdx && isPickupNavStep(mergedSteps.value[idx], idx))
   let approachLen = 0
   let legLen = 0
   if (isRobotStep) {
     const robotAgentCode = step?.deviceAgentCode || step?.agentCode
     const robotDev = devices.value.find(d => d.agentId === robotAgentCode || d.deviceCode === robotAgentCode)
-    if (escortPos === 0 && robotDev && passengerBasePoint.value) {
+    if ((pickupOnly || (movePos === 0 && !hasPriorPickup)) && robotDev && passengerBasePoint.value) {
       approachLen = polylineLength(buildApproachPath(robotDev, passengerBasePoint.value))
     }
-    const legs = routeLegs.value
-    const legPts = legs[Math.min(escortPos, Math.max(0, legs.length - 1))] || routeInfo.value?.points || []
-    legLen = polylineLength(legPts)
+    if (!pickupOnly && movePos >= 0) {
+      const legs = routeLegs.value
+      const legPts = legs[Math.min(movePos, Math.max(0, legs.length - 1))] || routeInfo.value?.points || []
+      legLen = polylineLength(legPts)
+    }
   }
-  return { isRobotStep, escortPos, approachLen, legLen }
+  return { isRobotStep, pickupOnly, movePos, hasPriorPickup, approachLen, legLen }
 }
 
 function getReturnPathLength() {
@@ -1390,47 +1445,28 @@ function getReturnPathLength() {
   return polylineLength(returnPts)
 }
 
+function stopPlaybackLoop() {
+  if (playbackRafId !== null) {
+    cancelAnimationFrame(playbackRafId)
+    playbackRafId = null
+  }
+  playbackLastTs = 0
+  playbackSingleStep = false
+}
+
 function resetPlayback() {
   playbackPlaying.value = false
-  clearInterval(playbackTimer)
+  stopPlaybackLoop()
   playbackStep.value = 0
   playbackPhase.value = 'STAGE'
   playbackPhaseElapsedMs.value = 0
 }
 
-function stepForwardPlayback() {
-  if (mode.value !== 'playback') {
-    mode.value = 'playback'
-    playbackStep.value = 0
-    playbackPhase.value = 'STAGE'
-    playbackPhaseElapsedMs.value = 0
-  }
-  if (playbackStep.value < totalPlaybackFrames.value) {
-    playbackStep.value += 1
-    playbackPhaseElapsedMs.value = 0
-    if (playbackStep.value < 5) {
-      playbackPhase.value = 'STAGE'
-    } else if (playbackStep.value < 5 + mergedSteps.value.length) {
-      playbackPhase.value = 'DWELL'
-    } else {
-      playbackPhase.value = 'DONE'
-    }
-  }
-}
-
-function togglePlayback() {
-  if (mode.value !== 'playback') mode.value = 'playback'
-  if (playbackPlaying.value) {
-    playbackPlaying.value = false
-    clearInterval(playbackTimer)
-    return
-  }
-  if (playbackStep.value >= totalPlaybackFrames.value || playbackPhase.value === 'DONE') {
-    playbackStep.value = 0
-    playbackPhase.value = 'STAGE'
-    playbackPhaseElapsedMs.value = 0
-  }
-  playbackPlaying.value = true
+function startPlaybackLoop({ singleStep = false } = {}) {
+  stopPlaybackLoop()
+  playbackSingleStep = singleStep
+  playbackPlaying.value = !singleStep
+  playbackLastTs = performance.now()
 
   const advanceAfterStep = () => {
     playbackPhaseElapsedMs.value = 0
@@ -1443,12 +1479,14 @@ function togglePlayback() {
     } else {
       playbackPhase.value = 'DONE'
       playbackPlaying.value = false
-      clearInterval(playbackTimer)
+      stopPlaybackLoop()
     }
   }
 
-  playbackTimer = setInterval(() => {
-    const dt = 50 * playbackSpeed.value
+  const tick = (now) => {
+    const rawDt = Math.max(0, Math.min(100, now - playbackLastTs))
+    playbackLastTs = now
+    const dt = rawDt * playbackSpeed.value
     playbackPhaseElapsedMs.value += dt
 
     // 前序 5 个规划阶段（0..4）：每个阶段固定停留 3 秒
@@ -1462,10 +1500,12 @@ function togglePlayback() {
           } else {
             playbackPhase.value = 'DONE'
             playbackPlaying.value = false
-            clearInterval(playbackTimer)
+            stopPlaybackLoop()
+            return
           }
         }
       }
+      playbackRafId = requestAnimationFrame(tick)
       return
     }
 
@@ -1477,25 +1517,33 @@ function togglePlayback() {
         playbackPhase.value = 'DONE'
         playbackPhaseElapsedMs.value = 0
         playbackPlaying.value = false
-        clearInterval(playbackTimer)
+        stopPlaybackLoop()
+        return
       }
+      playbackRafId = requestAnimationFrame(tick)
       return
     }
 
     // 执行步骤阶段（5 .. 4 + N）
     const activeIdx = playbackStep.value - 5
-    const { isRobotStep, escortPos, approachLen, legLen } = getPlaybackLegMetrics(activeIdx)
+    const { isRobotStep, pickupOnly, approachLen, legLen } = getPlaybackLegMetrics(activeIdx)
 
     if (playbackPhase.value === 'BUBBLE') {
       // 先展示执行气泡并停留 3 秒，随后自动消失并开始移动
       if (playbackPhaseElapsedMs.value >= 3000) {
         playbackPhaseElapsedMs.value = 0
         if (isRobotStep) {
-          playbackPhase.value = (escortPos === 0 && approachLen > 15) ? 'APPROACH' : 'MOVE'
+          if (pickupOnly) {
+            playbackPhase.value = approachLen > 15 ? 'APPROACH' : 'DWELL'
+          } else {
+            playbackPhase.value = approachLen > 15 ? 'APPROACH' : 'MOVE'
+          }
         } else {
           advanceAfterStep()
+          if (playbackRafId === null) return
         }
       }
+      playbackRafId = requestAnimationFrame(tick)
       return
     }
 
@@ -1503,8 +1551,17 @@ function togglePlayback() {
       const duration = Math.max(1800, approachLen * 5)
       if (playbackPhaseElapsedMs.value >= duration) {
         playbackPhaseElapsedMs.value = 0
-        playbackPhase.value = 'MOVE'
+        if (pickupOnly) {
+          playbackPhase.value = 'DWELL'
+          if (playbackSingleStep) {
+            stopPlaybackLoop()
+            return
+          }
+        } else {
+          playbackPhase.value = 'MOVE'
+        }
       }
+      playbackRafId = requestAnimationFrame(tick)
       return
     }
 
@@ -1513,17 +1570,92 @@ function togglePlayback() {
       if (playbackPhaseElapsedMs.value >= duration) {
         playbackPhaseElapsedMs.value = 0
         playbackPhase.value = 'DWELL'
+        if (playbackSingleStep) {
+          stopPlaybackLoop()
+          return
+        }
       }
+      playbackRafId = requestAnimationFrame(tick)
       return
     }
 
     if (playbackPhase.value === 'DWELL') {
+      if (playbackSingleStep) {
+        stopPlaybackLoop()
+        return
+      }
       // 到达节点后固定会合停留 3 秒，再进入下一步或返程
       if (playbackPhaseElapsedMs.value >= 3000) {
         advanceAfterStep()
+        if (playbackRafId === null) return
       }
     }
-  }, 50)
+
+    playbackRafId = requestAnimationFrame(tick)
+  }
+
+  playbackRafId = requestAnimationFrame(tick)
+}
+
+function stepForwardPlayback() {
+  if (mode.value !== 'playback') {
+    mode.value = 'playback'
+    playbackStep.value = 0
+    playbackPhase.value = 'STAGE'
+    playbackPhaseElapsedMs.value = 0
+  }
+  // 若当前正在单步播放折线动画，再次点击“下一步”直接落位到本步终点
+  if (playbackSingleStep && playbackRafId !== null) {
+    stopPlaybackLoop()
+    playbackPhaseElapsedMs.value = 0
+    playbackPhase.value = playbackStep.value >= 5 + mergedSteps.value.length ? 'DONE' : 'DWELL'
+    return
+  }
+  playbackPlaying.value = false
+  stopPlaybackLoop()
+
+  if (playbackStep.value < totalPlaybackFrames.value) {
+    playbackStep.value += 1
+    playbackPhaseElapsedMs.value = 0
+    if (playbackStep.value < 5) {
+      playbackPhase.value = 'STAGE'
+    } else if (playbackStep.value < 5 + mergedSteps.value.length) {
+      const activeIdx = playbackStep.value - 5
+      const { isRobotStep, pickupOnly, approachLen } = getPlaybackLegMetrics(activeIdx)
+      if (isRobotStep) {
+        if (pickupOnly) {
+          playbackPhase.value = approachLen > 15 ? 'APPROACH' : 'DWELL'
+        } else {
+          playbackPhase.value = approachLen > 15 ? 'APPROACH' : 'MOVE'
+        }
+        if (playbackPhase.value === 'APPROACH' || playbackPhase.value === 'MOVE') {
+          startPlaybackLoop({ singleStep: true })
+        }
+      } else {
+        playbackPhase.value = 'BUBBLE'
+      }
+    } else if (hasRobotSteps.value && playbackStep.value === 5 + mergedSteps.value.length) {
+      playbackPhase.value = 'RETURN'
+      startPlaybackLoop({ singleStep: true })
+    } else {
+      playbackPhase.value = 'DONE'
+    }
+  }
+}
+
+function togglePlayback() {
+  if (mode.value !== 'playback') mode.value = 'playback'
+  if (playbackPlaying.value) {
+    playbackPlaying.value = false
+    stopPlaybackLoop()
+    return
+  }
+  if (playbackStep.value >= totalPlaybackFrames.value || playbackPhase.value === 'DONE') {
+    playbackStep.value = 0
+    playbackPhase.value = 'STAGE'
+    playbackPhaseElapsedMs.value = 0
+  }
+  startPlaybackLoop({ singleStep: false })
 }
 
 async function handleQuickSubmit() {
@@ -1605,7 +1737,7 @@ watch(mergedSteps, (steps) => {
 watch(mode, (val) => {
   if (val === 'live') {
     playbackPlaying.value = false
-    clearInterval(playbackTimer)
+    stopPlaybackLoop()
     playbackStep.value = 99
     playbackPhase.value = 'DONE'
     playbackPhaseElapsedMs.value = 0
@@ -1631,7 +1763,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearTimeout(liveTimer)
-  clearInterval(playbackTimer)
+  stopPlaybackLoop()
 })
 </script>
 

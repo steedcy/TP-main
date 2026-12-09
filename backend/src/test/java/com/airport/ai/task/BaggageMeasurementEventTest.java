@@ -179,7 +179,7 @@ class BaggageMeasurementEventTest {
         Map<String, Object> params = parseSceneParams(result.getSceneParams());
         assertEquals(Boolean.TRUE, params.get("isOversize"));
         // 目标柜台未填时使用默认专柜
-        assertEquals("CHECKIN_WEST", params.get("targetCounter"));
+        assertEquals("OVERSIZE_CHECKIN", params.get("targetCounter"));
 
         verify(taskPlanningOrchestrator).advance(eq(999L));
     }

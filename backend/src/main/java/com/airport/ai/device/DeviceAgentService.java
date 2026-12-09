@@ -172,10 +172,22 @@ public class DeviceAgentService {
     private String presetAreasConfig = "隔离区内,隔离区外";
 
     private void syncReportedZone(Device device, String zone) {
-        if (zone == null || zone.isBlank() || zone.equals(device.getAreaCode())) return;
-        boolean preset = java.util.Arrays.stream(presetAreasConfig.split(",")).map(String::trim).anyMatch(zone::equals);
+        String effectiveZone = zone;
+        // 若设备当前物理坐标明确位于隔离区内/隔离区外，则以实际物理坐标所属隔离区为准，防止上报区域与坐标冲突
+        if (device.getPositionY() != null
+                && ("隔离区内".equals(device.getAreaCode()) || "隔离区外".equals(device.getAreaCode())
+                || "隔离区内".equals(zone) || "隔离区外".equals(zone))) {
+            double y = device.getPositionY().doubleValue();
+            if (y >= 0.0 && y < com.airport.ai.task.SpatialRuleConfig.HOLDING_ZONE_MAX_Y) {
+                effectiveZone = "隔离区内";
+            } else if (y > com.airport.ai.task.SpatialRuleConfig.CHECKIN_HALL_MIN_Y && y <= 600.0) {
+                effectiveZone = "隔离区外";
+            }
+        }
+        if (effectiveZone == null || effectiveZone.isBlank() || effectiveZone.equals(device.getAreaCode())) return;
+        boolean preset = java.util.Arrays.stream(presetAreasConfig.split(",")).map(String::trim).anyMatch(effectiveZone::equals);
         if (!preset) return;
-        device.setAreaCode(zone);
+        device.setAreaCode(effectiveZone);
         deviceMapper.update(device);
     }
 

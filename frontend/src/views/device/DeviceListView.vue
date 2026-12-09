@@ -117,15 +117,24 @@
           </a-select>
         </a-form-item>
         <a-form-item label="所属区域" name="areaCode">
-          <a-select v-model:value="form.areaCode" placeholder="请选择预置区域">
+          <a-select v-model:value="form.areaCode" placeholder="请选择预置区域" @change="onAreaCodeChange">
             <a-select-option v-for="a in presetAreas" :key="a" :value="a">{{ a }}</a-select-option>
           </a-select>
         </a-form-item>
-        <a-form-item label="位置坐标">
+        <a-form-item label="位置坐标" name="positionY">
           <a-space>
-            <a-input-number v-model:value="form.positionX" placeholder="X" style="width: 140px" />
-            <a-input-number v-model:value="form.positionY" placeholder="Y" style="width: 140px" />
+            <a-input-number v-model:value="form.positionX" placeholder="X (0~2000)" :min="0" :max="2000" style="width: 140px" />
+            <a-input-number
+              v-model:value="form.positionY"
+              :placeholder="positionYPlaceholder"
+              :min="positionYBounds.min"
+              :max="positionYBounds.max"
+              style="width: 140px"
+            />
           </a-space>
+          <div v-if="areaCoordinateHint" style="color: #8c8c8c; font-size: 12px; margin-top: 4px">
+            {{ areaCoordinateHint }}
+          </div>
         </a-form-item>
         <a-form-item label="接入接口地址" name="accessEndpoint">
           <a-input v-model:value="form.accessEndpoint" :placeholder="!isEdit && form.isSimulator ? '留空自动分配本机仿真端口' : '设备接口地址'" />
@@ -149,7 +158,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   listDevices, createDevice, updateDevice, testConnection,
@@ -198,6 +207,33 @@ const emptyForm = () => ({
 })
 const form = reactive(emptyForm())
 
+const HOLDING_ZONE_MAX_Y = 235
+const CHECKIN_HALL_MIN_Y = 341
+
+const positionYBounds = computed(() => {
+  if (form.areaCode === '隔离区内') return { min: 0, max: HOLDING_ZONE_MAX_Y - 1 }
+  if (form.areaCode === '隔离区外') return { min: CHECKIN_HALL_MIN_Y + 1, max: 600 }
+  return { min: undefined, max: undefined }
+})
+
+const positionYPlaceholder = computed(() => {
+  if (form.areaCode === '隔离区内') return 'Y (0~234)'
+  if (form.areaCode === '隔离区外') return 'Y (342~600)'
+  return 'Y'
+})
+
+const areaCoordinateHint = computed(() => {
+  if (form.areaCode === '隔离区内') return '隔离区内（候机区）坐标约束：0 ≤ X ≤ 2000，0 ≤ Y < 235'
+  if (form.areaCode === '隔离区外') return '隔离区外（值机区）坐标约束：0 ≤ X ≤ 2000，341 < Y ≤ 600'
+  return ''
+})
+
+function onAreaCodeChange() {
+  if (formRef.value) {
+    formRef.value.validateFields(['positionY']).catch(() => {})
+  }
+}
+
 // 字段约束对应5.2.1界面元素与附录B 6.3.1节
 const formRules = {
   deviceCode: [
@@ -207,6 +243,22 @@ const formRules = {
   deviceName: [{ required: true, message: '请输入设备名称' }, { max: 64, message: '最长64位' }],
   deviceTypeCode: [{ required: true, message: '请选择设备类型' }],
   areaCode: [{ required: true, message: '请选择所属区域' }],
+  positionY: [{
+    validator: (_, value) => {
+      if (form.areaCode !== '隔离区内' && form.areaCode !== '隔离区外') return Promise.resolve()
+      if (form.positionX !== undefined && form.positionX !== null && (form.positionX < 0 || form.positionX > 2000)) {
+        return Promise.reject('设备物理坐标 X 须位于 0~2000 范围内')
+      }
+      if (value === undefined || value === null || value === '') return Promise.resolve()
+      if (form.areaCode === '隔离区内' && (value < 0 || value >= HOLDING_ZONE_MAX_Y)) {
+        return Promise.reject(`所属区域为「隔离区内」时，Y 须满足 0 ≤ Y < ${HOLDING_ZONE_MAX_Y}`)
+      }
+      if (form.areaCode === '隔离区外' && (value <= CHECKIN_HALL_MIN_Y || value > 600)) {
+        return Promise.reject(`所属区域为「隔离区外」时，Y 须满足 ${CHECKIN_HALL_MIN_Y} < Y ≤ 600`)
+      }
+      return Promise.resolve()
+    }
+  }],
   accessEndpoint: [{ validator: (_, value) => (!isEdit.value && form.isSimulator) || value?.trim() ? Promise.resolve() : Promise.reject('请输入接入接口地址') }],
   statusReportInterval: [{ required: true, message: '请输入状态上报周期' }]
 }

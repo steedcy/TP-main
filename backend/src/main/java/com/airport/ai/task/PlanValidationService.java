@@ -555,13 +555,13 @@ public class PlanValidationService {
     }
 
     private static Map<String, Object> resolvePoiFromIndex(String text, Map<String, Map<String, Object>> poiIndex) {
+        Map<String, Object> direct = poiIndex.get(text.toUpperCase());
+        if (direct != null) return direct;
         String normalized = TerminalLocationNormalizer.normalize(text);
         if (normalized != null) {
             Map<String, Object> byNorm = poiIndex.get(normalized.toUpperCase());
             if (byNorm != null) return byNorm;
         }
-        Map<String, Object> direct = poiIndex.get(text.toUpperCase());
-        if (direct != null) return direct;
         int open = text.indexOf('('), close = text.indexOf(')', open + 1);
         if (open < 0) { open = text.indexOf('（'); close = text.indexOf('）', open + 1); }
         if (open >= 0 && close > open + 1) {

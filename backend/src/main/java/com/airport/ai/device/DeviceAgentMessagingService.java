@@ -67,6 +67,23 @@ public class DeviceAgentMessagingService {
         send(agentCode, taskId, stepSeq, null, commandId, "TASK_CANCEL", 0, Map.of());
     }
 
+    /** 统一经设备代理消息网关同步仿真体归位位置（SRS_F007.R05） */
+    public void syncSimulatorLocation(Device device, java.math.BigDecimal x, java.math.BigDecimal y, String areaCode) {
+        if (adapterClient == null || device == null
+                || device.getAccessEndpoint() == null || device.getAccessEndpoint().isBlank()) {
+            return;
+        }
+        adapterClient.updateSimulatorLocation(device, x, y, areaCode);
+    }
+
+    /** 统一经设备代理消息网关同步行李测量仿真样本（SRS_F007.R05） */
+    public void syncSimulatorBaggageSample(Device device, Map<String, Object> hints) {
+        if (adapterClient == null || device == null || hints == null || hints.isEmpty()) {
+            return;
+        }
+        adapterClient.setSimulatorBaggageSample(device, hints);
+    }
+
     public java.util.Map<String, Object> testCapability(Device device, DeviceAgent agent, DeviceCapability capability,
                                                        java.util.Map<String, Object> params) {
         if (!"ENABLED".equals(agent.getAgentStatus()) || !"ONLINE".equals(agent.getOnlineStatus())

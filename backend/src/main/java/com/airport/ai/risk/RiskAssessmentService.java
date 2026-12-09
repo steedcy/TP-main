@@ -271,13 +271,13 @@ public class RiskAssessmentService {
         String text = String.valueOf(rawLoc).trim();
         if (text.isEmpty()) return null;
         if ("隔离区内".equals(text) || "隔离区外".equals(text)) return text;
+        String direct = poiIsolationZone.get(text.toUpperCase());
+        if (direct != null) return direct;
         String normalized = com.airport.ai.task.TerminalLocationNormalizer.normalize(text);
         if (normalized != null) {
             String byNorm = poiIsolationZone.get(normalized.toUpperCase());
             if (byNorm != null) return byNorm;
         }
-        String direct = poiIsolationZone.get(text.toUpperCase());
-        if (direct != null) return direct;
         int open = text.indexOf('('), close = text.indexOf(')', open + 1);
         if (open < 0) { open = text.indexOf('（'); close = text.indexOf('）', open + 1); }
         if (open >= 0 && close > open + 1) {

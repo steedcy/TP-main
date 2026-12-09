@@ -1,5 +1,5 @@
 <template>
-  <div class="indoor-map-wrapper">
+  <div class="indoor-map-wrapper" :class="{ 'no-marker-transition': disableMarkerTransition }">
     <div ref="mapContainerRef" class="leaflet-container-box"></div>
   </div>
 </template>
@@ -28,7 +28,8 @@ const props = defineProps({
   showRoute: { type: Boolean, default: true },
   showCollabLinks: { type: Boolean, default: true },
   showDeviceBubbles: { type: Boolean, default: true },
-  pickPassengerMode: { type: Boolean, default: false }
+  pickPassengerMode: { type: Boolean, default: false },
+  disableMarkerTransition: { type: Boolean, default: false }
 })
 
 const emit = defineEmits([
@@ -619,6 +620,10 @@ defineExpose({ fitAll, focusActiveArea, exportGeoJson })
 .leaflet-marker-icon.leaflet-dev-wrapper,
 .leaflet-marker-icon.leaflet-pax-wrapper {
   transition: transform 0.45s linear;
+}
+.indoor-map-wrapper.no-marker-transition .leaflet-dev-wrapper,
+.indoor-map-wrapper.no-marker-transition .leaflet-pax-wrapper {
+  transition: none !important;
 }
 .leaflet-map-bubble {
   width: 248px;

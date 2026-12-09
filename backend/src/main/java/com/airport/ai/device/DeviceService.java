@@ -66,6 +66,7 @@ public class DeviceService {
             throw new BusinessException(ErrorCode.DEVICE_CODE_TAKEN, "设备编码已存在：" + request.getDeviceCode());
         }
         requirePresetArea(request.getAreaCode());
+        validateAreaCoordinateConsistency(request.getAreaCode(), request.getPositionX(), request.getPositionY());
         // 接入总量上限（对应5.2.1业务规则5、TBD-01拍板结论），按系统性能设计上限校验，可配置，已删除设备不计入
         long currentCount = deviceMapper.countByDeviceStatusNot("DELETED");
         if (currentCount >= maxAccessObjectsSystem) {
@@ -177,6 +178,7 @@ public class DeviceService {
         if (!java.util.Objects.equals(device.getAreaCode(), request.getAreaCode())) {
             requirePresetArea(request.getAreaCode());
         }
+        validateAreaCoordinateConsistency(request.getAreaCode(), request.getPositionX(), request.getPositionY());
         boolean simulatorLocationChanged = Boolean.TRUE.equals(device.getIsSimulator())
                 && (!java.util.Objects.equals(device.getPositionX(), request.getPositionX())
                 || !java.util.Objects.equals(device.getPositionY(), request.getPositionY())
@@ -233,6 +235,7 @@ public class DeviceService {
             var health = deviceAdapterClient.testConnection(device);
             device.setPositionX(health.getLocation().getX());
             device.setPositionY(health.getLocation().getY());
+            syncIsolationAreaFromCoordinate(device, health.getLocation().getY());
             device.setConnectionTestStatus("PASSED");
             device.setConnectionTestResult("身份、协议版本及状态快照校验通过");
         } catch (RuntimeException ex) {
@@ -376,6 +379,50 @@ public class DeviceService {
         if (areaCode == null || !presetAreas.contains(areaCode)) {
             throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR,
                     "所属区域须为预置区域：" + String.join("、", presetAreas));
+        }
+    }
+
+    /**
+     * 校验设备所属隔离区与物理坐标的一致性：
+     * - 隔离区内（候机区）：0 ≤ Y < 235
+     * - 隔离区外（值机区）：341 < Y ≤ 600
+     * - 候机楼地图水平范围：0 ≤ X ≤ 2000
+     */
+    static void validateAreaCoordinateConsistency(String areaCode, java.math.BigDecimal positionX, java.math.BigDecimal positionY) {
+        if (!"隔离区内".equals(areaCode) && !"隔离区外".equals(areaCode)) {
+            return;
+        }
+        if (positionX != null) {
+            double x = positionX.doubleValue();
+            if (x < 0.0 || x > 2000.0) {
+                throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR,
+                        "设备物理坐标 X 须位于候机楼地图范围内（0 ≤ X ≤ 2000），当前 X=" + positionX);
+            }
+        }
+        if (positionY != null) {
+            double y = positionY.doubleValue();
+            if ("隔离区内".equals(areaCode) && (y < 0.0 || y >= com.airport.ai.task.SpatialRuleConfig.HOLDING_ZONE_MAX_Y)) {
+                throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR,
+                        "所属区域为「隔离区内」时，物理坐标 Y 须位于候机区范围内（0 ≤ Y < "
+                                + (int) com.airport.ai.task.SpatialRuleConfig.HOLDING_ZONE_MAX_Y + "），当前 Y=" + positionY);
+            }
+            if ("隔离区外".equals(areaCode) && (y <= com.airport.ai.task.SpatialRuleConfig.CHECKIN_HALL_MIN_Y || y > 600.0)) {
+                throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR,
+                        "所属区域为「隔离区外」时，物理坐标 Y 须位于值机区范围内（"
+                                + (int) com.airport.ai.task.SpatialRuleConfig.CHECKIN_HALL_MIN_Y + " < Y ≤ 600），当前 Y=" + positionY);
+            }
+        }
+    }
+
+    private static void syncIsolationAreaFromCoordinate(Device device, java.math.BigDecimal positionY) {
+        if (positionY == null || device == null) return;
+        String currentArea = device.getAreaCode();
+        if (!"隔离区内".equals(currentArea) && !"隔离区外".equals(currentArea)) return;
+        double y = positionY.doubleValue();
+        if (y >= 0.0 && y < com.airport.ai.task.SpatialRuleConfig.HOLDING_ZONE_MAX_Y) {
+            device.setAreaCode("隔离区内");
+        } else if (y > com.airport.ai.task.SpatialRuleConfig.CHECKIN_HALL_MIN_Y && y <= 600.0) {
+            device.setAreaCode("隔离区外");
         }
     }
 

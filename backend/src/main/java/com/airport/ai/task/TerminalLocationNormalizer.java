@@ -16,7 +16,8 @@ public final class TerminalLocationNormalizer {
     private static final int ENTRANCE_COUNT = 3;
 
     private static final Pattern GATE_NUMBER_CN = Pattern.compile("(?:[A-Za-z]-?)?(\\d{1,3})\\s*号?登机口");
-    private static final Pattern GATE_PREFIX_CODE = Pattern.compile("(?:^|[^A-Z0-9])(?:GATE[_-]?|[A-HJ-Z])(\\d{1,3})(?:$|[^A-Z0-9])", Pattern.CASE_INSENSITIVE);
+    // 边界排除下划线，避免将 SHOP_FOOD_S1 / FAC_WATER_N1 / FAC_WC_S1 等下划线标准 POI 编码误截断为登机口 GATE_01
+    private static final Pattern GATE_PREFIX_CODE = Pattern.compile("(?:^|[^A-Z0-9_])(?:GATE[_-]?|[A-HJ-Z])(\\d{1,3})(?:$|[^A-Z0-9_])", Pattern.CASE_INSENSITIVE);
     private static final Pattern ENTRANCE_NUMBER_CN = Pattern.compile("(\\d{1,2})\\s*号门|(\\d{1,2})\\s*号出入口");
     private static final Pattern ENTRANCE_CODE = Pattern.compile("ENTRANCE[_-]?(\\d{1,2})", Pattern.CASE_INSENSITIVE);
 
