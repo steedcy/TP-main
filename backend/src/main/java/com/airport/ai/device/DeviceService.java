@@ -34,6 +34,8 @@ public class DeviceService {
     private final com.airport.ai.task.TaskExceptionService taskExceptionService;
     private final java.util.Set<String> presetAreas;
     private final com.airport.ai.devicetype.CapabilityTemplateMapper capabilityTemplateMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ManagedSimulatorService simulators;
 
     public DeviceService(DeviceMapper deviceMapper,
                           DeviceAgentMapper deviceAgentMapper,
@@ -180,13 +182,19 @@ public class DeviceService {
         }
         validateAreaCoordinateConsistency(request.getAreaCode(), request.getPositionX(), request.getPositionY());
         boolean simulatorLocationChanged = Boolean.TRUE.equals(device.getIsSimulator())
-                && (!java.util.Objects.equals(device.getPositionX(), request.getPositionX())
-                || !java.util.Objects.equals(device.getPositionY(), request.getPositionY())
+                && (!sameDecimal(device.getPositionX(), request.getPositionX())
+                || !sameDecimal(device.getPositionY(), request.getPositionY())
                 || !java.util.Objects.equals(device.getAreaCode(), request.getAreaCode()));
-        if (simulatorLocationChanged) {
+        if (simulatorLocationChanged && shouldSyncSimulatorLocation(device)
+                && request.getPositionX() != null && request.getPositionY() != null && request.getAreaCode() != null) {
             // Synchronize the running source of heartbeats before persisting the profile, so the next
             // heartbeat reports the new coordinates instead of restoring the simulator's old position.
-            deviceAdapterClient.updateSimulatorLocation(device, request.getPositionX(), request.getPositionY(), request.getAreaCode());
+            try {
+                deviceAdapterClient.updateSimulatorLocation(device, request.getPositionX(), request.getPositionY(), request.getAreaCode());
+            } catch (DeviceAdapterException ex) {
+                throw new BusinessException(ErrorCode.DEVICE_OFFLINE,
+                        "仿真体当前离线或不可达，无法同步位置坐标（" + ex.getMessage() + "）；请确认仿真体在线或先停用后再编辑");
+            }
         }
         device.setDeviceName(com.airport.ai.common.XssSanitizer.escapeHtml(request.getDeviceName()));
         device.setAreaCode(request.getAreaCode());
@@ -240,7 +248,12 @@ public class DeviceService {
             device.setConnectionTestResult("身份、协议版本及状态快照校验通过");
         } catch (RuntimeException ex) {
             device.setConnectionTestStatus("FAILED");
-            device.setConnectionTestResult(ex.getMessage() == null ? "设备连接测试失败" : ex.getMessage());
+            if ("INACTIVE".equals(device.getDeviceStatus()) && isManagedSimulator(device)
+                    && !simulators.isAlive(device.getDeviceCode())) {
+                device.setConnectionTestResult("托管仿真体当前处于停用状态，仿真进程已停止；请直接点击「启用」自动启动仿真体并完成连接验证");
+            } else {
+                device.setConnectionTestResult(ex.getMessage() == null ? "设备连接测试失败" : ex.getMessage());
+            }
         }
         device.setConnectionTestDurationMs((System.nanoTime() - startedAt) / 1_000_000L);
         deviceMapper.update(device);
@@ -302,9 +315,12 @@ public class DeviceService {
     @Transactional
     public void updateStatus(Long deviceId, String status, User operator) {
         Device device = get(deviceId);
+        if ("DELETED".equals(device.getDeviceStatus())) {
+            throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND, "设备已删除，不可变更状态");
+        }
         if ("ACTIVE".equals(status) && "INACTIVE".equals(device.getDeviceStatus())
                 && !"PASSED".equals(device.getConnectionTestStatus())) {
-            throw new BusinessException(ErrorCode.DEVICE_CONNECTION_TEST_FAILED, "启用前须连接测试通过");
+            throw new BusinessException(ErrorCode.DEVICE_CONNECTION_TEST_FAILED, "启用前须连接测试通过，请先执行连接测试");
         }
         if ("INACTIVE".equals(status)) {
             releaseAgentOccupation(device);
@@ -340,6 +356,51 @@ public class DeviceService {
         }
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
                 "DEVICE_STATUS_CHANGE", device.getDeviceCode() + " -> " + status, "SUCCESS", null);
+    }
+
+    /**
+     * 托管仿真体从 INACTIVE 重新启用时先激活档案，代理仍保持停用态，待自动接入拉起仿真体并
+     * 连接测试通过后再由 DeviceOnboardingWorker 统一恢复代理绑定（防止停用-重连死锁且不绕过连接校验）。
+     */
+    @Transactional
+    public void activateForManagedOnboarding(Long deviceId, User operator) {
+        Device device = get(deviceId);
+        if ("DELETED".equals(device.getDeviceStatus())) {
+            throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND, "设备已删除，不可变更状态");
+        }
+        device.setDeviceStatus("ACTIVE");
+        device.setUpdatedBy(operator.getUsername());
+        device.setUpdatedAt(java.time.LocalDateTime.now());
+        deviceMapper.update(device);
+        operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
+                "DEVICE_STATUS_CHANGE", device.getDeviceCode() + " -> ACTIVE", "SUCCESS", null);
+    }
+
+    static boolean sameDecimal(java.math.BigDecimal a, java.math.BigDecimal b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.compareTo(b) == 0;
+    }
+
+    private boolean isManagedSimulator(Device device) {
+        return Boolean.TRUE.equals(device.getIsSimulator())
+                && simulators != null
+                && simulators.isEnabled()
+                && simulators.isManagedEndpoint(device.getAccessEndpoint());
+    }
+
+    private boolean shouldSyncSimulatorLocation(Device device) {
+        if (!"ACTIVE".equals(device.getDeviceStatus())) {
+            return false;
+        }
+        if (isManagedSimulator(device)) {
+            return simulators.isAlive(device.getDeviceCode());
+        }
+        return true;
+    }
+
+    void setSimulators(ManagedSimulatorService simulators) {
+        this.simulators = simulators;
     }
 
     /**

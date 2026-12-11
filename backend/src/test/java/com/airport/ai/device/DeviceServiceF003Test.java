@@ -94,6 +94,140 @@ class DeviceServiceF003Test {
         assertEquals(request.getPositionY(), d.getPositionY());
     }
 
+    @Test
+    void simulatorUpdateIgnoresBigDecimalScaleDifference() {
+        Device d = device("ACTIVE", "PASSED");
+        d.setIsSimulator(true);
+        d.setAreaCode("F2_TEST");
+        d.setPositionX(new BigDecimal("100.00"));
+        d.setPositionY(new BigDecimal("400.00"));
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+        UpdateDeviceRequest request = new UpdateDeviceRequest();
+        request.setDeviceName("renamed-sim");
+        request.setAreaCode("F2_TEST");
+        request.setPositionX(new BigDecimal("100"));
+        request.setPositionY(new BigDecimal("400"));
+        request.setAccessEndpoint("http://127.0.0.1:18104");
+        request.setStatusReportInterval(15);
+
+        service.update(5L, request, operator());
+
+        verify(adapterClient, never()).updateSimulatorLocation(any(), any(), any(), any());
+        verify(deviceMapper).update(d);
+        assertEquals("renamed-sim", d.getDeviceName());
+    }
+
+    @Test
+    void inactiveSimulatorUpdatePersistsNewCoordinatesWithoutCallingAdapter() {
+        Device d = device("INACTIVE", "FAILED");
+        d.setIsSimulator(true);
+        d.setAreaCode("F2_TEST");
+        d.setPositionX(new BigDecimal("100.00"));
+        d.setPositionY(new BigDecimal("400.00"));
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+        UpdateDeviceRequest request = new UpdateDeviceRequest();
+        request.setDeviceName("buddy_test_scanner_04_edited");
+        request.setAreaCode("T2_B");
+        request.setPositionX(new BigDecimal("250"));
+        request.setPositionY(new BigDecimal("420"));
+        request.setAccessEndpoint("http://127.0.0.1:18104");
+        request.setStatusReportInterval(15);
+
+        service.update(5L, request, operator());
+
+        verify(adapterClient, never()).updateSimulatorLocation(any(), any(), any(), any());
+        verify(deviceMapper).update(d);
+        assertEquals(new BigDecimal("250"), d.getPositionX());
+        assertEquals(new BigDecimal("420"), d.getPositionY());
+        assertEquals("T2_B", d.getAreaCode());
+    }
+
+    @Test
+    void activeStoppedManagedSimulatorSkipsAdapterLocationSync() {
+        ManagedSimulatorService managed = mock(ManagedSimulatorService.class);
+        when(managed.isEnabled()).thenReturn(true);
+        when(managed.isManagedEndpoint("http://127.0.0.1:18104")).thenReturn(true);
+        when(managed.isAlive("D5")).thenReturn(false);
+        service.setSimulators(managed);
+
+        Device d = device("ACTIVE", "PASSED");
+        d.setIsSimulator(true);
+        d.setAreaCode("F2_TEST");
+        d.setPositionX(new BigDecimal("100.00"));
+        d.setPositionY(new BigDecimal("400.00"));
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+        UpdateDeviceRequest request = new UpdateDeviceRequest();
+        request.setDeviceName("sim");
+        request.setAreaCode("F2_TEST");
+        request.setPositionX(new BigDecimal("200"));
+        request.setPositionY(new BigDecimal("400"));
+        request.setAccessEndpoint("http://127.0.0.1:18104");
+        request.setStatusReportInterval(15);
+
+        service.update(5L, request, operator());
+
+        verify(adapterClient, never()).updateSimulatorLocation(any(), any(), any(), any());
+        verify(deviceMapper).update(d);
+        assertEquals(new BigDecimal("200"), d.getPositionX());
+    }
+
+    @Test
+    void activeSimulatorLocationSyncFailureReturnsClearBusinessException() {
+        Device d = device("ACTIVE", "PASSED");
+        d.setIsSimulator(true);
+        d.setAreaCode("F2_TEST");
+        d.setPositionX(new BigDecimal("100.00"));
+        d.setPositionY(new BigDecimal("400.00"));
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+        doThrow(new DeviceAdapterException("设备不可达（连接被拒绝或无路由）"))
+                .when(adapterClient).updateSimulatorLocation(any(), any(), any(), any());
+
+        UpdateDeviceRequest request = new UpdateDeviceRequest();
+        request.setDeviceName("sim");
+        request.setAreaCode("F2_TEST");
+        request.setPositionX(new BigDecimal("200"));
+        request.setPositionY(new BigDecimal("400"));
+        request.setAccessEndpoint("http://127.0.0.1:18104");
+        request.setStatusReportInterval(15);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(5L, request, operator()));
+        assertEquals(ErrorCode.DEVICE_OFFLINE, ex.getErrorCode());
+        assertTrue(ex.getMessage().contains("无法同步位置坐标"));
+        verify(deviceMapper, never()).update(any());
+    }
+
+    @Test
+    void testConnectionOnStoppedInactiveManagedSimulatorGivesActionableHint() {
+        ManagedSimulatorService managed = mock(ManagedSimulatorService.class);
+        when(managed.isEnabled()).thenReturn(true);
+        when(managed.isManagedEndpoint("http://127.0.0.1:18104")).thenReturn(true);
+        when(managed.isAlive("D5")).thenReturn(false);
+        service.setSimulators(managed);
+
+        Device d = device("INACTIVE", "PASSED");
+        d.setIsSimulator(true);
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+        doThrow(new DeviceAdapterException("设备不可达")).when(adapterClient).testConnection(d);
+
+        Device tested = service.testConnection(5L, operator());
+        assertEquals("FAILED", tested.getConnectionTestStatus());
+        assertTrue(tested.getConnectionTestResult().contains("请直接点击「启用」"));
+    }
+
+    @Test
+    void activateForManagedOnboardingMarksActiveWithoutPrematurelyEnablingAgent() {
+        Device d = device("INACTIVE", "FAILED");
+        DeviceAgent a = agent(null);
+        a.setAgentStatus("DISABLED");
+
+        service.activateForManagedOnboarding(5L, operator());
+
+        assertEquals("ACTIVE", d.getDeviceStatus());
+        assertEquals("DISABLED", a.getAgentStatus());
+        verify(deviceMapper).update(d);
+        verify(agentMapper, never()).update(any());
+    }
+
     private DeviceAgent agent(Long currentTaskId) {
         DeviceAgent a = new DeviceAgent();
         a.setId(9L);

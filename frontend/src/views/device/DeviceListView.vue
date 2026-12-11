@@ -65,10 +65,10 @@
               创建启用代理
             </a-button>
             <a-popconfirm
-              :title="record.deviceStatus === 'ACTIVE' ? '停用设备将同步停用其代理，确认停用？' : '确认启用该设备？'"
+              :title="statusToggleConfirmTitle(record)"
               @confirm="handleToggleStatus(record)"
             >
-              <a-button size="small" danger>{{ record.deviceStatus === 'ACTIVE' ? '停用' : '启用' }}</a-button>
+              <a-button size="small" :danger="record.deviceStatus === 'ACTIVE'">{{ record.deviceStatus === 'ACTIVE' ? '停用' : '启用' }}</a-button>
             </a-popconfirm>
             <a-popconfirm title="删除后不可恢复，确认删除该设备？" @confirm="handleDelete(record)">
               <a-button size="small" danger>删除</a-button>
@@ -403,10 +403,25 @@ async function handleSyncSimulatorTokens() {
   }
 }
 
+function statusToggleConfirmTitle(record) {
+  if (record.deviceStatus === 'ACTIVE') {
+    return record.isSimulator
+      ? '停用仿真体将停止其托管仿真进程并同步停用代理，确认停用？'
+      : '停用设备将同步停用其代理，确认停用？'
+  }
+  return record.isSimulator
+    ? '启用仿真体将自动启动仿真进程、执行连接验证并恢复代理，确认启用？'
+    : '确认启用该设备？（启用前须连接测试通过）'
+}
+
 async function handleToggleStatus(record) {
   const newStatus = record.deviceStatus === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
   await updateDeviceStatus(record.deviceCode, newStatus)
-  message.success('操作成功')
+  if (newStatus === 'ACTIVE') {
+    message.success(record.isSimulator ? '设备已启用，正在自动启动仿真体并验证连接，请查看接入状态' : '设备已启用')
+  } else {
+    message.success('设备已停用')
+  }
   fetchList()
 }
 

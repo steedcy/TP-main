@@ -130,7 +130,7 @@ public class DeviceController {
         if (!"ACTIVE".equals(status) && !"INACTIVE".equals(status)) {
             throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR, "status仅支持ACTIVE或INACTIVE");
         }
-        deviceService.updateStatusByCode(deviceCode, status, currentUser.get());
+        registrationService.updateStatus(deviceCode, status, currentUser.get());
         if ("INACTIVE".equals(status)) simulators.stop(deviceCode);
         return ApiResponse.ok(null);
     }

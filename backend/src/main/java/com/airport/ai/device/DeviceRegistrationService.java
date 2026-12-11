@@ -51,6 +51,33 @@ public class DeviceRegistrationService {
     }
 
     @Transactional
+    public void updateStatus(String deviceCode, String status, User operator) {
+        Device device = mapper.findByDeviceCodeForUpdate(deviceCode)
+                .orElseThrow(() -> new BusinessException(ErrorCode.DEVICE_NOT_FOUND));
+        if ("ACTIVE".equals(status) && "INACTIVE".equals(device.getDeviceStatus()) && isManagedSimulator(device)) {
+            if (PENDING_STATES.contains(device.getOnboardingStatus())) {
+                throw new BusinessException(ErrorCode.DATA_CONCURRENCY_CONFLICT, "自动接入正在执行，请稍后重试");
+            }
+            requireIdle(device);
+            devices.activateForManagedOnboarding(device.getId(), operator);
+            device.setDeviceStatus("ACTIVE");
+            if (!credentials.hasUsableToken(device)) {
+                credentials.rotate(deviceCode);
+                recordTokenAudit(operator, "DEVICE_TOKEN_AUTO_REISSUE", deviceCode);
+            }
+            queue(device, operator);
+            return;
+        }
+        devices.updateStatus(device.getId(), status, operator);
+    }
+
+    private boolean isManagedSimulator(Device device) {
+        return Boolean.TRUE.equals(device.getIsSimulator())
+                && simulators.isEnabled()
+                && simulators.isManagedEndpoint(device.getAccessEndpoint());
+    }
+
+    @Transactional
     public void retry(String code, User operator) {
         Device device = requireRestartable(code);
         if (!Boolean.TRUE.equals(device.getIsSimulator()))

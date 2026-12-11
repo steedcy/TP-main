@@ -157,4 +157,71 @@ class DeviceRegistrationServiceTest {
         assertThrows(BusinessException.class, () -> service.retry("AUTO_1", operator));
         verifyNoInteractions(credentials, events);
     }
+
+    @Test void reactivatingInactiveManagedSimulatorWithFailedConnectionTestQueuesOnboarding() {
+        Device d = device(true);
+        d.setDeviceStatus("INACTIVE");
+        d.setConnectionTestStatus("FAILED");
+        d.setOnboardingStatus("FAILED");
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+        when(simulators.isEnabled()).thenReturn(true);
+        when(simulators.isManagedEndpoint("http://127.0.0.1:18104")).thenReturn(true);
+        when(credentials.hasUsableToken(d)).thenReturn(true);
+        DeviceAgent agent = new DeviceAgent();
+        agent.setId(8L);
+        agent.setAgentStatus("DISABLED");
+        agent.setOnlineStatus("OFFLINE");
+        when(agents.findByDeviceId(d.getId())).thenReturn(Optional.of(agent));
+        when(agents.findByIdForUpdate(8L)).thenReturn(Optional.of(agent));
+
+        service.updateStatus("AUTO_1", "ACTIVE", operator);
+
+        verify(devices).activateForManagedOnboarding(d.getId(), operator);
+        verify(devices, never()).updateStatus(any(), any(), any());
+        verify(credentials, never()).rotate(any());
+        assertEquals("ACTIVE", d.getDeviceStatus());
+        assertEquals("PENDING", d.getOnboardingStatus());
+        assertEquals("DISABLED", agent.getAgentStatus());
+        verify(events).publishEvent(any(DeviceOnboardingRequestedEvent.class));
+    }
+
+    @Test void reactivatingInactiveManagedSimulatorAutoReissuesUnusableToken() {
+        Device d = device(true);
+        d.setDeviceStatus("INACTIVE");
+        d.setConnectionTestStatus("UNTESTED");
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+        when(simulators.isEnabled()).thenReturn(true);
+        when(simulators.isManagedEndpoint("http://127.0.0.1:18104")).thenReturn(true);
+        when(credentials.hasUsableToken(d)).thenReturn(false);
+
+        service.updateStatus("AUTO_1", "ACTIVE", operator);
+
+        verify(devices).activateForManagedOnboarding(d.getId(), operator);
+        verify(credentials).rotate("AUTO_1");
+        verify(events).publishEvent(any(DeviceOnboardingRequestedEvent.class));
+    }
+
+    @Test void reactivatingPhysicalOrRemoteDeviceDelegatesToStandardStatusCheck() {
+        Device d = device(false);
+        d.setDeviceStatus("INACTIVE");
+        d.setConnectionTestStatus("FAILED");
+        when(simulators.isEnabled()).thenReturn(true);
+
+        service.updateStatus("AUTO_1", "ACTIVE", operator);
+
+        verify(devices).updateStatus(d.getId(), "ACTIVE", operator);
+        verify(devices, never()).activateForManagedOnboarding(any(), any());
+        verifyNoInteractions(events);
+    }
+
+    @Test void disablingManagedSimulatorDelegatesToDeviceServiceWithoutOnboarding() {
+        Device d = device(true);
+        d.setDeviceStatus("ACTIVE");
+        d.setAccessEndpoint("http://127.0.0.1:18104");
+
+        service.updateStatus("AUTO_1", "INACTIVE", operator);
+
+        verify(devices).updateStatus(d.getId(), "INACTIVE", operator);
+        verifyNoInteractions(events);
+    }
 }
