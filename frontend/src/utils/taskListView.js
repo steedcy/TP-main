@@ -28,9 +28,23 @@ export function formatDateOnly(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+function isDigit(ch) {
+  const code = ch.charCodeAt(0)
+  return code >= 48 && code <= 57
+}
+
+function isIsoDateOnly(val) {
+  if (val.length !== 10 || val[4] !== '-' || val[7] !== '-') return false
+  for (let i = 0; i < 10; i++) {
+    if (i === 4 || i === 7) continue
+    if (!isDigit(val[i])) return false
+  }
+  return true
+}
+
 function normalizeRangeBound(val, isEnd) {
   if (typeof val !== 'string') return formatLocal(val)
-  return /^\d{4}-\d{2}-\d{2}$/.test(val) ? `${val}T${isEnd ? '23:59:59' : '00:00:00'}` : val
+  return isIsoDateOnly(val) ? `${val}T${isEnd ? '23:59:59' : '00:00:00'}` : val
 }
 
 // 请求参数：空白关键字不传，时间范围有效才传，支持分页参数（DEF-S3-115）。

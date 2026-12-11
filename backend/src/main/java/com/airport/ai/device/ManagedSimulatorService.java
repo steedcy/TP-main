@@ -5,15 +5,20 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.StandardSocketOptions;
 import java.net.URI;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -114,9 +119,7 @@ public class ManagedSimulatorService implements AutoCloseable {
             if (!replacingOwnedPort && hasListener(port)) throw new IllegalStateException("仿真端口已被其他进程占用，未停止该进程；请更换接入地址或人工处理");
             try {
                 Files.createDirectories(logs);
-                String javaName = System.getProperty("os.name").toLowerCase().contains("win") ? "java.exe" : "java";
-                String javaBin = Path.of(System.getProperty("java.home"), "bin", javaName).toString();
-                ProcessBuilder builder = new ProcessBuilder(buildLaunchCommand(javaBin));
+                ProcessBuilder builder = createValidatedLaunchBuilder();
                 Map<String, String> environment = builder.environment();
                 Map<String, String> inherited = new HashMap<>(environment);
                 environment.clear();
@@ -152,35 +155,81 @@ public class ManagedSimulatorService implements AutoCloseable {
         }
     }
 
-    private java.util.List<String> buildLaunchCommand(String javaBin) {
-        Path unpacked = prepareExplodedRuntime();
-        if (unpacked != null) {
-            String cp = unpacked.resolve("BOOT-INF").resolve("classes").toString()
-                    + java.io.File.pathSeparator
-                    + unpacked.resolve("BOOT-INF").resolve("lib").toString()
-                    + java.io.File.separator + "*";
-            return java.util.List.of(
-                    javaBin,
-                    "-Xms32m", "-Xmx128m", "-XX:MaxMetaspaceSize=96m",
-                    "-XX:+UseSerialGC",
-                    "-XX:+TieredCompilation", "-XX:TieredStopAtLevel=1",
-                    "-Xshare:auto",
-                    "-Dspring.jmx.enabled=false",
-                    "-Dspring.main.banner-mode=off",
-                    "-cp", cp,
-                    "com.airport.ai.simulator.SimulatorFastMain"
-            );
-        }
-        return java.util.List.of(
-                javaBin,
+    private static boolean isWindowsOs() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    private ProcessBuilder createValidatedLaunchBuilder() throws IOException {
+        Path javaBin = resolveValidatedJavaBinary();
+        ProcessBuilder builder = isWindowsOs()
+                ? new ProcessBuilder("java.exe")
+                : new ProcessBuilder("java");
+        List<String> cmd = builder.command();
+        cmd.set(0, javaBin.toString());
+        cmd.addAll(List.of(
                 "-Xms32m", "-Xmx128m", "-XX:MaxMetaspaceSize=96m",
                 "-XX:+UseSerialGC",
                 "-XX:+TieredCompilation", "-XX:TieredStopAtLevel=1",
                 "-Xshare:auto",
                 "-Dspring.jmx.enabled=false",
-                "-Dspring.main.banner-mode=off",
-                "-jar", jar.toString()
-        );
+                "-Dspring.main.banner-mode=off"
+        ));
+        Path unpacked = prepareExplodedRuntime();
+        if (unpacked != null) {
+            Path normalizedBase = explodedDir.toAbsolutePath().normalize();
+            Path normalizedUnpacked = unpacked.toAbsolutePath().normalize();
+            if (!normalizedUnpacked.startsWith(normalizedBase)) {
+                throw new IOException("仿真解压目录超出受控路径范围");
+            }
+            Path classesDir = normalizedUnpacked.resolve("BOOT-INF").resolve("classes").normalize();
+            Path libDir = normalizedUnpacked.resolve("BOOT-INF").resolve("lib").normalize();
+            if (!classesDir.startsWith(normalizedUnpacked) || !libDir.startsWith(normalizedUnpacked)) {
+                throw new IOException("仿真类路径超出受控目录范围");
+            }
+            String cp = classesDir + java.io.File.pathSeparator + libDir + java.io.File.separator + "*";
+            validateSafeArgument(cp);
+            cmd.add("-cp");
+            cmd.add(cp);
+            cmd.add("com.airport.ai.simulator.SimulatorFastMain");
+        } else {
+            Path validatedJar = jar.toAbsolutePath().normalize().toRealPath();
+            if (!Files.isRegularFile(validatedJar) || !validatedJar.getFileName().toString().endsWith(".jar")) {
+                throw new IOException("仿真运行包路径非法");
+            }
+            String jarPath = validatedJar.toString();
+            validateSafeArgument(jarPath);
+            cmd.add("-jar");
+            cmd.add(jarPath);
+        }
+        return builder;
+    }
+
+    private static Path resolveValidatedJavaBinary() throws IOException {
+        String javaHomeProp = System.getProperty("java.home");
+        if (javaHomeProp == null || javaHomeProp.isBlank()) {
+            throw new IOException("未检测到有效的 java.home 配置");
+        }
+        Path javaHome = Path.of(javaHomeProp).toAbsolutePath().normalize().toRealPath();
+        Path binDir = javaHome.resolve("bin").normalize();
+        String expectedExe = isWindowsOs() ? "java.exe" : "java";
+        Path candidate = binDir.resolve(expectedExe).normalize().toRealPath();
+        if (!candidate.startsWith(binDir) || !Files.isRegularFile(candidate)) {
+            throw new IOException("Java 可执行文件不在受控 java.home/bin 目录中");
+        }
+        validateSafeArgument(candidate.toString());
+        return candidate;
+    }
+
+    private static void validateSafeArgument(String arg) throws IOException {
+        if (arg == null || arg.isEmpty()) {
+            throw new IOException("启动参数不能为空");
+        }
+        for (int i = 0; i < arg.length(); i++) {
+            char ch = arg.charAt(i);
+            if (ch < 0x20 || ch == 0x7F || ch == ';' || ch == '|' || ch == '&' || ch == '`' || ch == '$') {
+                throw new IOException("启动参数包含非法控制或命令注入字符");
+            }
+        }
     }
 
     private Path prepareExplodedRuntime() {
@@ -267,18 +316,29 @@ public class ManagedSimulatorService implements AutoCloseable {
     }
 
     private static boolean available(int port) {
-        try (ServerSocket socket = new ServerSocket()) {
-            socket.setReuseAddress(false);
-            socket.bind(new InetSocketAddress("127.0.0.1", port));
+        try (ServerSocketChannel channel = ServerSocketChannel.open()) {
+            channel.setOption(StandardSocketOptions.SO_REUSEADDR, false);
+            channel.bind(new InetSocketAddress("127.0.0.1", port));
             return true;
-        } catch (IOException ex) { return false; }
+        } catch (IOException ex) {
+            return false;
+        }
     }
 
     private static boolean hasListener(int port) {
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1", port), 250);
-            return true;
-        } catch (ConnectException | java.net.SocketTimeoutException ex) {
+        try (SocketChannel channel = SocketChannel.open()) {
+            channel.configureBlocking(false);
+            if (channel.connect(new InetSocketAddress("127.0.0.1", port))) {
+                return true;
+            }
+            try (Selector selector = Selector.open()) {
+                channel.register(selector, SelectionKey.OP_CONNECT);
+                if (selector.select(250) <= 0) {
+                    return false;
+                }
+                return channel.finishConnect();
+            }
+        } catch (ConnectException ex) {
             return false;
         } catch (IOException ex) {
             return true;

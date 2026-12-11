@@ -2,7 +2,6 @@ package com.airport.ai.config;
 
 import com.airport.ai.auth.OperationLogService;
 import com.airport.ai.auth.User;
-import com.airport.ai.common.ApiResponse;
 import com.airport.ai.common.ErrorCode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -13,7 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -21,12 +19,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
-import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.Map;
 
 /**
  * 跨域源白名单校验与拦截过滤器（对应SRS_NF004、TC-003、TC-085）。
@@ -41,7 +37,7 @@ public class CorsOriginSecurityFilter extends OncePerRequestFilter {
 
     private final ObjectMapper objectMapper;
     private final OperationLogService operationLogService;
-    private final Set<String> allowedOrigins;
+    private final Map<String, String> allowedOrigins;
     private final boolean allowLocalhostPatterns;
 
     @Autowired
@@ -62,15 +58,19 @@ public class CorsOriginSecurityFilter extends OncePerRequestFilter {
                 true);
     }
 
-    private static Set<String> parseAllowedOrigins(String raw) {
+    private static Map<String, String> parseAllowedOrigins(String raw) {
         if (raw == null || raw.isBlank()) {
-            return Set.of();
+            return Map.of();
         }
-        return Arrays.stream(raw.split(","))
+        Map<String, String> result = new LinkedHashMap<>();
+        Arrays.stream(raw.split(","))
                 .map(String::trim)
-                .filter(s -> !s.isEmpty())
-                .map(CorsOriginSecurityFilter::normalizeOriginString)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
+                .filter(s -> !s.isEmpty() && !containsControlChars(s))
+                .forEach(entry -> {
+                    String normalized = normalizeOriginString(entry);
+                    result.putIfAbsent(normalized, normalized);
+                });
+        return Map.copyOf(result);
     }
 
     private static String normalizeOriginString(String origin) {
@@ -91,23 +91,21 @@ public class CorsOriginSecurityFilter extends OncePerRequestFilter {
             return;
         }
 
-        if (!isAllowedOrigin(origin, request)) {
+        String resolvedOrigin = resolveAllowedOrigin(origin, request);
+        if (resolvedOrigin == null) {
             recordDeniedOriginIfPossible(request);
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            ApiResponse<Void> body = ApiResponse.error(
+            HttpSecurityResponseWriter.writeErrorJson(
+                    objectMapper,
+                    request,
+                    response,
+                    HttpServletResponse.SC_FORBIDDEN,
                     ErrorCode.FORBIDDEN.getCode(),
-                    "跨域请求源未授权：" + origin.trim()
+                    "跨域请求源未授权"
             );
-            body.setPath(request.getRequestURI());
-            body.setMethod(request.getMethod());
-            response.getWriter().write(objectMapper.writeValueAsString(body));
             return;
         }
 
-        String cleanOrigin = origin.trim();
-        response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, cleanOrigin);
+        response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, resolvedOrigin);
         response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
         response.addHeader(HttpHeaders.VARY, HttpHeaders.ORIGIN);
 
@@ -123,61 +121,125 @@ public class CorsOriginSecurityFilter extends OncePerRequestFilter {
     }
 
     public boolean isAllowedOrigin(String origin, HttpServletRequest request) {
-        if (origin == null) {
-            return false;
+        return resolveAllowedOrigin(origin, request) != null;
+    }
+
+    /**
+     * 校验 Origin 并返回由受信任配置或严格解析重建的规范源字符串，
+     * 杜绝将未经净化的请求头直接回写至 Access-Control-Allow-Origin（CWE-113）。
+     */
+    private String resolveAllowedOrigin(String origin, HttpServletRequest request) {
+        if (origin == null || containsControlChars(origin)) {
+            return null;
         }
         String trimmed = origin.trim();
         if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed) || "*".equals(trimmed)) {
-            return false;
+            return null;
         }
 
         URI uri;
         try {
             uri = URI.create(trimmed);
         } catch (IllegalArgumentException ex) {
-            return false;
+            return null;
         }
 
         String scheme = uri.getScheme();
         String host = uri.getHost();
         if (scheme == null || host == null) {
-            return false;
+            return null;
         }
-        String lowerScheme = scheme.toLowerCase(Locale.ROOT);
-        if (!"http".equals(lowerScheme) && !"https".equals(lowerScheme)) {
-            return false;
+        String canonicalScheme;
+        if ("http".equalsIgnoreCase(scheme)) {
+            canonicalScheme = "http";
+        } else if ("https".equalsIgnoreCase(scheme)) {
+            canonicalScheme = "https";
+        } else {
+            return null;
         }
         if (uri.getUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            return false;
+            return null;
         }
         String rawPath = uri.getRawPath();
         if (rawPath != null && !rawPath.isEmpty() && !"/".equals(rawPath)) {
-            return false;
+            return null;
         }
 
         int port = uri.getPort();
         if (port < -1 || port == 0 || port > 65535) {
-            return false;
+            return null;
         }
 
         String normalized = normalizeOriginString(trimmed);
-        if (allowedOrigins.contains(normalized)) {
-            return true;
+        String whitelisted = allowedOrigins.get(normalized);
+        if (whitelisted != null) {
+            return whitelisted;
         }
 
         String lowerHost = host.toLowerCase(Locale.ROOT);
-        if (allowLocalhostPatterns && isLoopbackHost(lowerHost)) {
-            return true;
+        if (allowLocalhostPatterns) {
+            String canonicalLoopback = canonicalLoopbackHost(lowerHost);
+            if (canonicalLoopback != null) {
+                return buildCanonicalOrigin(canonicalScheme, canonicalLoopback, port);
+            }
         }
 
-        return isSameOrigin(lowerScheme, lowerHost, port, request);
+        if (isSameOrigin(canonicalScheme, lowerHost, port, request)) {
+            String serverHost = sanitizeHostname(request.getServerName());
+            if (serverHost != null) {
+                return buildCanonicalOrigin(canonicalScheme, serverHost, port);
+            }
+        }
+
+        return null;
     }
 
-    private static boolean isLoopbackHost(String lowerHost) {
-        return "localhost".equals(lowerHost)
-                || "127.0.0.1".equals(lowerHost)
-                || "[::1]".equals(lowerHost)
-                || "::1".equals(lowerHost);
+    private static String canonicalLoopbackHost(String lowerHost) {
+        if ("localhost".equals(lowerHost)) {
+            return "localhost";
+        }
+        if ("127.0.0.1".equals(lowerHost)) {
+            return "127.0.0.1";
+        }
+        if ("[::1]".equals(lowerHost) || "::1".equals(lowerHost)) {
+            return "[::1]";
+        }
+        return null;
+    }
+
+    private static String buildCanonicalOrigin(String canonicalScheme, String canonicalHost, int port) {
+        StringBuilder sb = new StringBuilder(canonicalScheme).append("://").append(canonicalHost);
+        if (port > 0) {
+            sb.append(':').append(port);
+        }
+        String rebuilt = sb.toString();
+        return containsControlChars(rebuilt) ? null : rebuilt;
+    }
+
+    private static String sanitizeHostname(String host) {
+        if (host == null || host.isBlank() || containsControlChars(host)) {
+            return null;
+        }
+        String lower = host.trim().toLowerCase(Locale.ROOT);
+        for (int i = 0; i < lower.length(); i++) {
+            char ch = lower.charAt(i);
+            boolean ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+                    || ch == '.' || ch == '-' || ch == ':' || ch == '[' || ch == ']';
+            if (!ok) {
+                return null;
+            }
+        }
+        return lower;
+    }
+
+    private static boolean containsControlChars(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isSameOrigin(String originScheme, String originHost, int originPort, HttpServletRequest request) {

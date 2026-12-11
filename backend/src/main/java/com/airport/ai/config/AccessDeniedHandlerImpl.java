@@ -2,7 +2,6 @@ package com.airport.ai.config;
 
 import com.airport.ai.auth.User;
 import com.airport.ai.auth.OperationLogService;
-import com.airport.ai.common.ApiResponse;
 import com.airport.ai.common.ErrorCode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletException;
@@ -40,12 +39,13 @@ public class AccessDeniedHandlerImpl implements AccessDeniedHandler {
                     "ACCESS_DENIED", request.getRequestURI(), "FAILED", request.getRemoteAddr());
         }
 
-        ApiResponse<Void> body = ApiResponse.error(ErrorCode.FORBIDDEN.getCode(), ErrorCode.FORBIDDEN.getMessage());
-        body.setPath(request.getRequestURI());
-        body.setMethod(request.getMethod());
-
-        response.setStatus(ErrorCode.FORBIDDEN.getHttpStatus().value());
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write(objectMapper.writeValueAsString(body));
+        HttpSecurityResponseWriter.writeErrorJson(
+                objectMapper,
+                request,
+                response,
+                ErrorCode.FORBIDDEN.getHttpStatus().value(),
+                ErrorCode.FORBIDDEN.getCode(),
+                ErrorCode.FORBIDDEN.getMessage()
+        );
     }
 }

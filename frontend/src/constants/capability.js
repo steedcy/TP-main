@@ -14,11 +14,33 @@ export function capabilityLabel(code) {
   return CAPABILITY_TYPES.find(c => c.value === code)?.label || code
 }
 
-const CAPABILITY_CODE_PATTERN = new RegExp(`\\b(${CAPABILITY_TYPES.map(c => c.value).join('|')})\\b`, 'g')
+const CAPABILITY_LABEL_MAP = Object.freeze(
+  Object.fromEntries(CAPABILITY_TYPES.map(c => [c.value, c.label]))
+)
+
+function isWordChar(ch) {
+  const code = ch.charCodeAt(0)
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+}
 
 export function replaceCapabilityCodesInText(text) {
   if (!text) return text
-  return String(text).replace(CAPABILITY_CODE_PATTERN, code => capabilityLabel(code))
+  const str = String(text)
+  let out = ''
+  let i = 0
+  while (i < str.length) {
+    if (isWordChar(str[i])) {
+      let j = i + 1
+      while (j < str.length && isWordChar(str[j])) j++
+      const token = str.slice(i, j)
+      out += CAPABILITY_LABEL_MAP[token] || token
+      i = j
+    } else {
+      out += str[i]
+      i++
+    }
+  }
+  return out
 }
 
 // 系统预置5类设备类型，不可新增或删除（对应5.2.1、5.2.4A业务规则1）

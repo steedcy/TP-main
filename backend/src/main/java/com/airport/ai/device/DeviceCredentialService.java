@@ -1,14 +1,12 @@
 package com.airport.ai.device;
 
+import com.airport.ai.common.AeadCryptoHelper;
 import com.airport.ai.common.BusinessException;
 import com.airport.ai.common.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -20,8 +18,6 @@ import java.util.HexFormat;
 @Service
 public class DeviceCredentialService {
 
-    private static final int GCM_TAG_BITS = 128;
-    private static final int IV_BYTES = 12;
     private final DeviceMapper deviceMapper;
     private final DeviceAgentMapper deviceAgentMapper;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -33,7 +29,7 @@ public class DeviceCredentialService {
         this.deviceMapper = deviceMapper;
         this.deviceAgentMapper = deviceAgentMapper;
         this.encryptionKey = configuredKey == null || configuredKey.isBlank()
-                ? null : sha256(configuredKey.getBytes(StandardCharsets.UTF_8));
+                ? null : AeadCryptoHelper.deriveKey(configuredKey);
     }
 
     @Transactional
@@ -98,21 +94,13 @@ public class DeviceCredentialService {
     }
 
     private String hashToken(String token) {
-        return HexFormat.of().formatHex(sha256(token.getBytes(StandardCharsets.UTF_8)));
+        return HexFormat.of().formatHex(AeadCryptoHelper.sha256(token.getBytes(StandardCharsets.UTF_8)));
     }
 
     private String encrypt(String plaintext) {
         byte[] key = requireEncryptionKey();
         try {
-            byte[] iv = new byte[IV_BYTES];
-            secureRandom.nextBytes(iv);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] encrypted = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-            byte[] packed = new byte[iv.length + encrypted.length];
-            System.arraycopy(iv, 0, packed, 0, iv.length);
-            System.arraycopy(encrypted, 0, packed, iv.length, encrypted.length);
-            return Base64.getEncoder().encodeToString(packed);
+            return AeadCryptoHelper.encrypt(key, plaintext);
         } catch (Exception ex) {
             throw new IllegalStateException("无法加密设备访问令牌", ex);
         }
@@ -121,17 +109,9 @@ public class DeviceCredentialService {
     private String decrypt(String encoded) {
         byte[] key = requireEncryptionKey();
         try {
-            byte[] packed = Base64.getDecoder().decode(encoded);
-            if (packed.length <= IV_BYTES) throw new IllegalArgumentException("Encrypted token is truncated");
-            byte[] iv = new byte[IV_BYTES];
-            byte[] encrypted = new byte[packed.length - IV_BYTES];
-            System.arraycopy(packed, 0, iv, 0, IV_BYTES);
-            System.arraycopy(packed, IV_BYTES, encrypted, 0, encrypted.length);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
+            return AeadCryptoHelper.decrypt(key, encoded);
         } catch (Exception ex) {
-            throw new IllegalStateException("无法解密设备访问令牌；请检查 DEVICE_CREDENTIAL_ENCRYPTION_KEY", ex);
+            throw new IllegalStateException("无法解密设备访问令牌；请检查 DEVICE_CREDENTIAL_ENCRYPTION_KEY 或重新轮换设备令牌", ex);
         }
     }
 
@@ -141,14 +121,6 @@ public class DeviceCredentialService {
                     "请先配置DEVICE_CREDENTIAL_ENCRYPTION_KEY（建议至少32个随机字符）");
         }
         return encryptionKey;
-    }
-
-    private static byte[] sha256(byte[] value) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(value);
-        } catch (Exception ex) {
-            throw new IllegalStateException("SHA-256不可用", ex);
-        }
     }
 
     public record IssuedToken(String token, LocalDateTime issuedAt) {}

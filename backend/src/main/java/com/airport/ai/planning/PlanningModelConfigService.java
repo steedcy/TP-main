@@ -2,6 +2,7 @@ package com.airport.ai.planning;
 
 import com.airport.ai.auth.OperationLogService;
 import com.airport.ai.auth.User;
+import com.airport.ai.common.AeadCryptoHelper;
 import com.airport.ai.common.BusinessException;
 import com.airport.ai.common.CredentialMasker;
 import com.airport.ai.common.ErrorCode;
@@ -16,14 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,7 +26,7 @@ import java.util.UUID;
 
 /**
  * 规划模型多条目配置与运行时热切换服务（支持任意多个“模型 + 独立 API 地址 + 独立 API Key”及顺位调整）。
- * 所有密钥均使用 AES-256-GCM 加密后持久化在 {@code system_settings} 中，接口与日志仅返回脱敏摘要。
+ * 所有密钥均使用 ChaCha20-Poly1305 AEAD 加密后持久化在 {@code system_settings} 中，接口与日志仅返回脱敏摘要。
  */
 @Service
 public class PlanningModelConfigService {
@@ -51,8 +45,6 @@ public class PlanningModelConfigService {
     static final String KEY_CLAUDE_MODEL = "planning.claude.model";
     static final String KEY_CLAUDE_API_KEY = "planning.claude.api_key";
     private static final String ENC_PREFIX = "ENC:";
-    private static final int GCM_TAG_BITS = 128;
-    private static final int IV_BYTES = 12;
 
     private final SystemSettingMapper settings;
     private final OperationLogService operationLogService;
@@ -62,7 +54,6 @@ public class PlanningModelConfigService {
     private final MoonshotModelService liveModelService;
     @Autowired(required = false)
     private com.airport.ai.task.TerminalMapMapper terminalMapMapper;
-    private final SecureRandom secureRandom = new SecureRandom();
     private final byte[] cipherKey;
     private final int defaultMaxTokens;
     private final long defaultPerModelTimeoutMs;
@@ -507,15 +498,7 @@ public class PlanningModelConfigService {
 
     private String encrypt(String plaintext) {
         try {
-            byte[] iv = new byte[IV_BYTES];
-            secureRandom.nextBytes(iv);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(cipherKey, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] encrypted = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-            byte[] packed = new byte[iv.length + encrypted.length];
-            System.arraycopy(iv, 0, packed, 0, iv.length);
-            System.arraycopy(encrypted, 0, packed, iv.length, encrypted.length);
-            return ENC_PREFIX + Base64.getEncoder().encodeToString(packed);
+            return ENC_PREFIX + AeadCryptoHelper.encrypt(cipherKey, plaintext);
         } catch (Exception ex) {
             throw new IllegalStateException("无法加密模型密钥", ex);
         }
@@ -526,26 +509,16 @@ public class PlanningModelConfigService {
         if (stored.isBlank()) return "";
         if (!stored.startsWith(ENC_PREFIX)) return stored.trim();
         try {
-            byte[] packed = Base64.getDecoder().decode(stored.substring(ENC_PREFIX.length()));
-            byte[] iv = new byte[IV_BYTES];
-            byte[] encrypted = new byte[packed.length - IV_BYTES];
-            System.arraycopy(packed, 0, iv, 0, IV_BYTES);
-            System.arraycopy(packed, IV_BYTES, encrypted, 0, encrypted.length);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(cipherKey, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
+            return AeadCryptoHelper.decrypt(cipherKey, stored.substring(ENC_PREFIX.length()));
         } catch (Exception ex) {
-            LOG.warn("Unable to decrypt stored planning model key: {}", ex.getMessage());
+            LOG.warn("Unable to decrypt stored planning model key (re-save model API key if migrated from legacy cipher format): {}",
+                    ex.getMessage());
             return null;
         }
     }
 
     private static byte[] sha256(String value) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception ex) {
-            throw new IllegalStateException("SHA-256 unavailable", ex);
-        }
+        return AeadCryptoHelper.deriveKey(value);
     }
 
     public record PersistedModelEntry(

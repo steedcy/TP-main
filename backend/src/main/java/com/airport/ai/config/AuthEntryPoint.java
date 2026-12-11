@@ -1,6 +1,5 @@
 package com.airport.ai.config;
 
-import com.airport.ai.common.ApiResponse;
 import com.airport.ai.common.ErrorCode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletException;
@@ -32,12 +31,13 @@ public class AuthEntryPoint implements AuthenticationEntryPoint {
         boolean sessionExpired = Boolean.TRUE.equals(request.getAttribute("sessionExpired"));
         ErrorCode errorCode = sessionExpired ? ErrorCode.SESSION_EXPIRED : ErrorCode.UNAUTHORIZED;
 
-        ApiResponse<Void> body = ApiResponse.error(errorCode.getCode(), errorCode.getMessage());
-        body.setPath(request.getRequestURI());
-        body.setMethod(request.getMethod());
-
-        response.setStatus(errorCode.getHttpStatus().value());
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write(objectMapper.writeValueAsString(body));
+        HttpSecurityResponseWriter.writeErrorJson(
+                objectMapper,
+                request,
+                response,
+                errorCode.getHttpStatus().value(),
+                errorCode.getCode(),
+                errorCode.getMessage()
+        );
     }
 }

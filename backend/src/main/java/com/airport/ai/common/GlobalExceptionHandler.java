@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final int MAX_LOG_FIELD_LENGTH = 512;
 
     private final OperationLogService operationLogService;
 
@@ -72,7 +73,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnreadableMessage(HttpMessageNotReadableException ex, HttpServletRequest req) {
         // 请求体包含未知字段或无法解析时返回400，避免被兜底成500系统错误
-        log.warn("请求体无法解析: {} {} - {}", req.getMethod(), req.getRequestURI(), ex.getMessage());
+        log.warn("请求体无法解析: {} {} - {}",
+                sanitizeForLog(req.getMethod()),
+                sanitizeForLog(req.getRequestURI()),
+                sanitizeForLog(ex.getMessage()));
         String message = ex.getCause() instanceof com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException upe
                 ? "请求参数不合法: " + upe.getPropertyName()
                 : "请求参数格式错误";
@@ -121,7 +125,10 @@ public class GlobalExceptionHandler {
             java.sql.SQLTransientConnectionException.class
     })
     public ResponseEntity<ApiResponse<Void>> handleConnectionPoolTimeout(Exception ex, HttpServletRequest req) {
-        log.error("数据库连接池排队超时或连接不可用: {} {} - {}", req.getMethod(), req.getRequestURI(), ex.getMessage());
+        log.error("数据库连接池排队超时或连接不可用: {} {} - {}",
+                sanitizeForLog(req.getMethod()),
+                sanitizeForLog(req.getRequestURI()),
+                sanitizeForLog(ex.getMessage()));
         ApiResponse<Void> resp = ApiResponse.error(ErrorCode.DATABASE_POOL_BUSY.getCode(),
                 "数据库连接繁忙，正在排队重试，请稍后刷新");
         resp.setPath(req.getRequestURI());
@@ -140,7 +147,10 @@ public class GlobalExceptionHandler {
             org.springframework.dao.ConcurrencyFailureException.class
     })
     public ResponseEntity<ApiResponse<Void>> handleConcurrencyLockException(Exception ex, HttpServletRequest req) {
-        log.warn("数据库操作并发竞争冲突或锁超时: {} {} - {}", req.getMethod(), req.getRequestURI(), ex.getMessage());
+        log.warn("数据库操作并发竞争冲突或锁超时: {} {} - {}",
+                sanitizeForLog(req.getMethod()),
+                sanitizeForLog(req.getRequestURI()),
+                sanitizeForLog(ex.getMessage()));
         ApiResponse<Void> resp = ApiResponse.error(ErrorCode.DATA_CONCURRENCY_CONFLICT.getCode(),
                 "数据库操作并发竞争冲突，系统已自动防护，请稍后重试");
         resp.setPath(req.getRequestURI());
@@ -157,7 +167,10 @@ public class GlobalExceptionHandler {
             org.springframework.dao.DataIntegrityViolationException.class
     })
     public ResponseEntity<ApiResponse<Void>> handleDataIntegrityViolation(Exception ex, HttpServletRequest req) {
-        log.warn("并发操作唯一键冲突或数据完整性约束异常: {} {} - {}", req.getMethod(), req.getRequestURI(), ex.getMessage());
+        log.warn("并发操作唯一键冲突或数据完整性约束异常: {} {} - {}",
+                sanitizeForLog(req.getMethod()),
+                sanitizeForLog(req.getRequestURI()),
+                sanitizeForLog(ex.getMessage()));
         ApiResponse<Void> resp = ApiResponse.error(ErrorCode.DUPLICATE_KEY_CONFLICT.getCode(),
                 "数据并发冲突或唯一标识已存在，请勿重复提交");
         resp.setPath(req.getRequestURI());
@@ -168,10 +181,29 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpectedException(Exception ex, HttpServletRequest req) {
         // 未预期异常必须打日志，否则根因被"系统繁忙"吞掉，后续排查无从下手
-        log.error("未预期异常: {} {}", req.getMethod(), req.getRequestURI(), ex);
+        log.error("未预期异常: {} {}",
+                sanitizeForLog(req.getMethod()),
+                sanitizeForLog(req.getRequestURI()),
+                ex);
         ApiResponse<Void> resp = ApiResponse.error(ErrorCode.SYSTEM_ERROR.getCode(), "系统繁忙，请稍后重试");
         resp.setPath(req.getRequestURI());
         resp.setMethod(req.getMethod());
         return ResponseEntity.status(ErrorCode.SYSTEM_ERROR.getHttpStatus()).body(resp);
+    }
+
+    static String sanitizeForLog(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(Math.min(value.length(), MAX_LOG_FIELD_LENGTH));
+        for (int i = 0; i < value.length() && sb.length() < MAX_LOG_FIELD_LENGTH; i++) {
+            char ch = value.charAt(i);
+            if (ch == '\r' || ch == '\n' || ch == '\t' || ch < 0x20 || ch == 0x7F) {
+                sb.append(' ');
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
     }
 }
