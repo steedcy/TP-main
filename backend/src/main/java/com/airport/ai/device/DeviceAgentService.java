@@ -111,6 +111,13 @@ public class DeviceAgentService {
             throw new BusinessException(ErrorCode.DEVICE_AGENT_NOT_FOUND, "代理已归档，不可再次停用");
         }
         // 先置停用/离线使其立即退出候选，再按5.5.3恢复占用步骤，最后释放占用（SRS_F004.R05、DEF-S3-055）
+        java.util.Map<String, Object> beforeAgent = new java.util.LinkedHashMap<>();
+        beforeAgent.put("agentCode", agent.getAgentCode());
+        beforeAgent.put("agentStatus", agent.getAgentStatus());
+        beforeAgent.put("onlineStatus", agent.getOnlineStatus());
+        beforeAgent.put("workStatus", agent.getWorkStatus());
+        beforeAgent.put("currentTaskId", agent.getCurrentTaskId());
+
         agent.setAgentStatus("DISABLED");
         agent.setOnlineStatus("OFFLINE");
         deviceAgentMapper.update(agent);
@@ -126,8 +133,19 @@ public class DeviceAgentService {
         }
         deviceEventService.append(agent.getId(), "AGENT_DISABLED", "OPERATOR", null,
                 "配置管理员" + operator.getUsername() + "停用了设备代理" + agent.getAgentCode());
+        java.util.Map<String, Object> afterAgent = new java.util.LinkedHashMap<>();
+        afterAgent.put("agentCode", agent.getAgentCode());
+        afterAgent.put("agentStatus", agent.getAgentStatus());
+        afterAgent.put("onlineStatus", agent.getOnlineStatus());
+        afterAgent.put("workStatus", agent.getWorkStatus());
+        afterAgent.put("currentTaskId", agent.getCurrentTaskId());
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "DISABLE");
+        detail.put("before", beforeAgent);
+        detail.put("after", afterAgent);
+        detail.put("recoveredSteps", recovered);
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_AGENT_DISABLE", agent.getAgentCode(), "SUCCESS", null);
+                "DEVICE_AGENT_DISABLE", agent.getAgentCode(), "SUCCESS", null, detail);
     }
 
     /**

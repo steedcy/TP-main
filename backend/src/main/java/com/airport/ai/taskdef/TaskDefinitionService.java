@@ -90,8 +90,12 @@ public class TaskDefinitionService {
         def.setUpdatedBy(operator.getUsername());
         mapper.insert(def);
 
+        java.util.Map<String, Object> createDetail = new java.util.LinkedHashMap<>();
+        createDetail.put("action", "CREATE");
+        createDetail.put("before", null);
+        createDetail.put("after", definitionSummary(def));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "TASK_DEFINITION_CREATE", def.getTaskName(), "SUCCESS", null);
+                "TASK_DEFINITION_CREATE", def.getTaskName(), "SUCCESS", null, createDetail);
         return def;
     }
 
@@ -100,6 +104,7 @@ public class TaskDefinitionService {
     public TaskDefinition update(Long id, UpdateTaskDefinitionRequest request, User operator) {
         TaskDefinition def = get(id);
         validateCapabilityTypes(request.getAvailableCapabilityTypes());
+        java.util.Map<String, Object> before = definitionSummary(def);
 
         def.setGoalTemplate(com.airport.ai.common.XssSanitizer.escapeHtml(request.getGoalTemplate()));
         def.setSceneParams(toJson(request.getSceneParams()));
@@ -110,8 +115,12 @@ public class TaskDefinitionService {
         def.setUpdatedAt(LocalDateTime.now());
         mapper.update(def);
 
+        java.util.Map<String, Object> updateDetail = new java.util.LinkedHashMap<>();
+        updateDetail.put("action", "UPDATE");
+        updateDetail.put("before", before);
+        updateDetail.put("after", definitionSummary(def));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "TASK_DEFINITION_UPDATE", def.getTaskName(), "SUCCESS", null);
+                "TASK_DEFINITION_UPDATE", def.getTaskName(), "SUCCESS", null, updateDetail);
         return def;
     }
 
@@ -119,21 +128,31 @@ public class TaskDefinitionService {
     @Transactional
     public void disable(Long id, User operator) {
         TaskDefinition def = get(id);
+        String beforeStatus = def.getDefinitionStatus();
         def.setDefinitionStatus("DISABLED");
         def.setUpdatedAt(LocalDateTime.now());
         mapper.update(def);
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "DISABLE");
+        detail.put("before", java.util.Map.of("definitionStatus", beforeStatus == null ? "" : beforeStatus));
+        detail.put("after", java.util.Map.of("definitionStatus", "DISABLED"));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "TASK_DEFINITION_DISABLE", def.getTaskName(), "SUCCESS", null);
+                "TASK_DEFINITION_DISABLE", def.getTaskName(), "SUCCESS", null, detail);
     }
 
     @Transactional
     public void enable(Long id, User operator) {
         TaskDefinition def = get(id);
+        String beforeStatus = def.getDefinitionStatus();
         def.setDefinitionStatus("ENABLED");
         def.setUpdatedAt(LocalDateTime.now());
         mapper.update(def);
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "ENABLE");
+        detail.put("before", java.util.Map.of("definitionStatus", beforeStatus == null ? "" : beforeStatus));
+        detail.put("after", java.util.Map.of("definitionStatus", "ENABLED"));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "TASK_DEFINITION_ENABLE", def.getTaskName(), "SUCCESS", null);
+                "TASK_DEFINITION_ENABLE", def.getTaskName(), "SUCCESS", null, detail);
     }
 
     /** 对应异常路径3c：预置任务族不可删除 */
@@ -143,9 +162,27 @@ public class TaskDefinitionService {
         if (Boolean.TRUE.equals(def.getIsPreset())) {
             throw new BusinessException(ErrorCode.PRESET_DEFINITION_CANNOT_DELETE);
         }
+        java.util.Map<String, Object> before = definitionSummary(def);
         mapper.deleteById(def.getId());
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "DELETE");
+        detail.put("before", before);
+        detail.put("after", null);
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "TASK_DEFINITION_DELETE", def.getTaskName(), "SUCCESS", null);
+                "TASK_DEFINITION_DELETE", def.getTaskName(), "SUCCESS", null, detail);
+    }
+
+    private java.util.Map<String, Object> definitionSummary(TaskDefinition d) {
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("definitionCode", d.getDefinitionCode());
+        m.put("taskName", d.getTaskName());
+        m.put("definitionStatus", d.getDefinitionStatus());
+        m.put("goalTemplate", d.getGoalTemplate());
+        m.put("availableCapabilityTypes", d.getAvailableCapabilityTypes());
+        m.put("sceneParams", d.getSceneParams());
+        m.put("constraintDescription", d.getConstraintDescription());
+        m.put("completionCondition", d.getCompletionCondition());
+        return m;
     }
 
     /** 对应业务规则6：引用能力类型须为预置8类之一且存在已启用实例，否则拒绝保存并提示能力缺口 */

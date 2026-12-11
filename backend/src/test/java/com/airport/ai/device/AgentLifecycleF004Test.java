@@ -77,7 +77,7 @@ class AgentLifecycleF004Test {
         deviceService().updateStatus(5L, "ACTIVE", operator());
         assertEquals("ENABLED", a.getAgentStatus());
         verify(deviceEvents).append(eq(9L), eq("AGENT_ENABLED"), any(), any(), any());
-        verify(opLog).record(any(), any(), any(), eq("DEVICE_AGENT_ENABLE"), eq("AGT-9"), eq("SUCCESS"), any());
+        verify(opLog).record(any(), any(), any(), eq("DEVICE_AGENT_ENABLE"), eq("AGT-9"), eq("SUCCESS"), any(), any());
         verify(publisher).publishEvent(any(DeviceAgentBindingRequestedEvent.class));
     }
 
@@ -97,7 +97,7 @@ class AgentLifecycleF004Test {
         deviceService().delete(5L, operator());
         assertEquals("ARCHIVED", a.getAgentStatus());
         verify(deviceEvents).append(eq(9L), eq("AGENT_ARCHIVED"), any(), any(), any());
-        verify(opLog).record(any(), any(), any(), eq("DEVICE_AGENT_ARCHIVE"), eq("AGT-9"), eq("SUCCESS"), any());
+        verify(opLog).record(any(), any(), any(), eq("DEVICE_AGENT_ARCHIVE"), eq("AGT-9"), eq("SUCCESS"), any(), any());
     }
 
     private DeviceAgentService agentService() {
@@ -121,7 +121,7 @@ class AgentLifecycleF004Test {
         assertNull(a.getCurrentTaskId());
         assertNull(a.getCurrentStepSeq());
         assertEquals("IDLE", a.getWorkStatus());
-        verify(opLog).record(any(), any(), any(), eq("DEVICE_AGENT_DISABLE"), eq("AGT-9"), eq("SUCCESS"), any());
+        verify(opLog).record(any(), any(), any(), eq("DEVICE_AGENT_DISABLE"), eq("AGT-9"), eq("SUCCESS"), any(), any());
     }
 
     @Test

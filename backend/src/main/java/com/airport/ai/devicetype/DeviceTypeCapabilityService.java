@@ -156,8 +156,12 @@ public class DeviceTypeCapabilityService {
         CapabilityTemplate saved = template;
         snapshotVersion(saved, operator);
 
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "CREATE");
+        detail.put("before", null);
+        detail.put("after", templateSummary(saved));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "CAPABILITY_TEMPLATE_CREATE", deviceTypeCode + "/" + saved.getTemplateCode(), "SUCCESS", null);
+                "CAPABILITY_TEMPLATE_CREATE", deviceTypeCode + "/" + saved.getTemplateCode(), "SUCCESS", null, detail);
         return saved;
     }
 
@@ -167,6 +171,7 @@ public class DeviceTypeCapabilityService {
                                               UpdateCapabilityTemplateRequest request, User operator) {
         CapabilityTemplate template = getTemplate(deviceTypeCode, templateCode);
         requireContract(template.getCapabilityType(), request.getInputParams(), request.getOutputParams());
+        java.util.Map<String, Object> before = templateSummary(template);
         template.setTemplateName(com.airport.ai.common.XssSanitizer.escapeHtml(request.getTemplateName()));
         template.setInputParams(writeParams(request.getInputParams()));
         template.setOutputParams(writeParams(request.getOutputParams()));
@@ -177,8 +182,12 @@ public class DeviceTypeCapabilityService {
         CapabilityTemplate saved = template;
         snapshotVersion(saved, operator);
 
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "UPDATE");
+        detail.put("before", before);
+        detail.put("after", templateSummary(saved));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "CAPABILITY_TEMPLATE_UPDATE", deviceTypeCode + "/" + templateCode, "SUCCESS", null);
+                "CAPABILITY_TEMPLATE_UPDATE", deviceTypeCode + "/" + templateCode, "SUCCESS", null, detail);
         return saved;
     }
 
@@ -186,11 +195,16 @@ public class DeviceTypeCapabilityService {
     @Transactional
     public void updateTemplateStatus(String deviceTypeCode, String templateCode, String status, User operator) {
         CapabilityTemplate template = getTemplate(deviceTypeCode, templateCode);
+        String beforeStatus = template.getTemplateStatus();
         template.setTemplateStatus(status);
         template.setUpdatedAt(LocalDateTime.now());
         capabilityTemplateMapper.update(template);
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "STATUS_CHANGE");
+        detail.put("before", java.util.Map.of("templateStatus", beforeStatus == null ? "" : beforeStatus));
+        detail.put("after", java.util.Map.of("templateStatus", status));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "CAP_TEMPLATE_STATUS_CHANGE", deviceTypeCode + "/" + templateCode + " -> " + status, "SUCCESS", null);
+                "CAP_TEMPLATE_STATUS_CHANGE", deviceTypeCode + "/" + templateCode + " -> " + status, "SUCCESS", null, detail);
     }
 
     /** 已被设备实例使用的能力模板不可删除，只能停用（对应业务规则8、异常路径6b） */
@@ -201,9 +215,28 @@ public class DeviceTypeCapabilityService {
             throw new BusinessException(ErrorCode.CAPABILITY_TEMPLATE_IN_USE,
                     "该模板已被" + template.getUsageCount() + "个设备实例使用，不可删除");
         }
+        java.util.Map<String, Object> before = templateSummary(template);
         capabilityTemplateMapper.deleteById(template.getId());
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "DELETE");
+        detail.put("before", before);
+        detail.put("after", null);
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "CAPABILITY_TEMPLATE_DELETE", deviceTypeCode + "/" + templateCode, "SUCCESS", null);
+                "CAPABILITY_TEMPLATE_DELETE", deviceTypeCode + "/" + templateCode, "SUCCESS", null, detail);
+    }
+
+    private java.util.Map<String, Object> templateSummary(CapabilityTemplate t) {
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("deviceTypeCode", t.getDeviceTypeCode());
+        m.put("templateCode", t.getTemplateCode());
+        m.put("templateName", t.getTemplateName());
+        m.put("capabilityType", t.getCapabilityType());
+        m.put("templateVersion", t.getTemplateVersion());
+        m.put("templateStatus", t.getTemplateStatus());
+        m.put("templateDescription", abbreviate(t.getTemplateDescription()));
+        m.put("inputParams", t.getInputParams());
+        m.put("outputParams", t.getOutputParams());
+        return m;
     }
 
     private String nextVersion(String current) {

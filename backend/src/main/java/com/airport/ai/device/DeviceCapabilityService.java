@@ -94,8 +94,12 @@ public class DeviceCapabilityService {
 
         deviceCapabilityMapper.insert(capability);
         DeviceCapability saved = capability;
+        java.util.Map<String, Object> createDetail = new java.util.LinkedHashMap<>();
+        createDetail.put("action", "CREATE");
+        createDetail.put("before", null);
+        createDetail.put("after", capabilitySummary(saved));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_CAPABILITY_CREATE", device.getDeviceCode() + "/" + saved.getCapabilityCode(), "SUCCESS", null);
+                "DEVICE_CAPABILITY_CREATE", device.getDeviceCode() + "/" + saved.getCapabilityCode(), "SUCCESS", null, createDetail);
         return saved;
     }
 
@@ -103,6 +107,7 @@ public class DeviceCapabilityService {
     @Transactional
     public DeviceCapability update(Long deviceId, String capabilityCode, UpdateDeviceCapabilityRequest request, User operator) {
         DeviceCapability capability = get(deviceId, capabilityCode);
+        java.util.Map<String, Object> before = capabilitySummary(capability);
         capability.setCapabilityName(com.airport.ai.common.XssSanitizer.escapeHtml(request.getCapabilityName()));
         capability.setInputParams(writeParams(request.getInputParams()));
         capability.setOutputParams(writeParams(request.getOutputParams()));
@@ -116,8 +121,12 @@ public class DeviceCapabilityService {
         DeviceCapability saved = capability;
 
         Device device = deviceMapper.findById(deviceId).orElseThrow(() -> new BusinessException(ErrorCode.DEVICE_NOT_FOUND));
+        java.util.Map<String, Object> updateDetail = new java.util.LinkedHashMap<>();
+        updateDetail.put("action", "UPDATE");
+        updateDetail.put("before", before);
+        updateDetail.put("after", capabilitySummary(saved));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_CAPABILITY_UPDATE", device.getDeviceCode() + "/" + capabilityCode, "SUCCESS", null);
+                "DEVICE_CAPABILITY_UPDATE", device.getDeviceCode() + "/" + capabilityCode, "SUCCESS", null, updateDetail);
         return saved;
     }
 
@@ -151,9 +160,15 @@ public class DeviceCapabilityService {
         deviceCapabilityMapper.update(capability);
         DeviceCapability saved = capability;
 
+        java.util.Map<String, Object> testDetail = new java.util.LinkedHashMap<>();
+        testDetail.put("action", "CAPABILITY_TEST");
+        testDetail.put("capabilityStatus", saved.getCapabilityStatus());
+        testDetail.put("testPassed", saved.isTestPassed());
+        testDetail.put("testResult", saved.getTestResult());
+        testDetail.put("durationMs", saved.getTestDurationMs());
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
                 "DEVICE_CAPABILITY_TEST", device.getDeviceCode() + "/" + capabilityCode,
-                "TESTED_PASSED".equals(capability.getCapabilityStatus()) ? "SUCCESS" : "FAILED", null);
+                "TESTED_PASSED".equals(capability.getCapabilityStatus()) ? "SUCCESS" : "FAILED", null, testDetail);
         return saved;
     }
 
@@ -171,7 +186,8 @@ public class DeviceCapabilityService {
         if ("ENABLED".equals(status) && !capability.isTestPassed()) {
             throw new BusinessException(ErrorCode.CAPABILITY_NOT_TESTED);
         }
-        boolean wasEnabled = "ENABLED".equals(capability.getCapabilityStatus());
+        String beforeStatus = capability.getCapabilityStatus();
+        boolean wasEnabled = "ENABLED".equals(beforeStatus);
         capability.setCapabilityStatus(status);
         capability.setUpdatedAt(LocalDateTime.now());
         deviceCapabilityMapper.update(capability);
@@ -180,8 +196,26 @@ public class DeviceCapabilityService {
         }
 
         Device device = deviceMapper.findById(deviceId).orElseThrow(() -> new BusinessException(ErrorCode.DEVICE_NOT_FOUND));
+        java.util.Map<String, Object> statusDetail = new java.util.LinkedHashMap<>();
+        statusDetail.put("action", "STATUS_CHANGE");
+        statusDetail.put("before", java.util.Map.of("capabilityStatus", beforeStatus == null ? "" : beforeStatus));
+        statusDetail.put("after", java.util.Map.of("capabilityStatus", status));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_CAPABILITY_STATUS_CHANGE", device.getDeviceCode() + "/" + capabilityCode + " -> " + status, "SUCCESS", null);
+                "DEVICE_CAPABILITY_STATUS_CHANGE", device.getDeviceCode() + "/" + capabilityCode + " -> " + status, "SUCCESS", null, statusDetail);
+    }
+
+    private java.util.Map<String, Object> capabilitySummary(DeviceCapability c) {
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("capabilityCode", c.getCapabilityCode());
+        m.put("capabilityName", c.getCapabilityName());
+        m.put("capabilityType", c.getCapabilityType());
+        m.put("capabilityStatus", c.getCapabilityStatus());
+        m.put("testPassed", c.isTestPassed());
+        m.put("applicableConditions", c.getApplicableConditions());
+        m.put("capabilityDescription", c.getCapabilityDescription());
+        m.put("inputParams", c.getInputParams());
+        m.put("outputParams", c.getOutputParams());
+        return m;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)

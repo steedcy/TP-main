@@ -56,7 +56,7 @@ class StatusReportingF005Test {
         assertEquals(120, heartbeat.update(120, operator()));
         verify(settings).upsert(HeartbeatSettingService.KEY, "10", "cfg");
         verify(settings).upsert(HeartbeatSettingService.KEY, "120", "cfg");
-        verify(opLog, times(2)).record(any(), any(), any(), eq("HEARTBEAT_TIMEOUT_UPDATE"), any(), eq("SUCCESS"), any());
+        verify(opLog, times(2)).record(any(), any(), any(), eq("HEARTBEAT_TIMEOUT_UPDATE"), any(), eq("SUCCESS"), any(), any());
     }
 
     @Test

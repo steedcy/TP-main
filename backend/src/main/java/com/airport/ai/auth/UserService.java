@@ -57,6 +57,7 @@ public class UserService {
         // 详情只放非敏感的关键字段，不含密码或摘要（DEF-S3-009、F028.R03）
         Map<String, Object> created = new LinkedHashMap<>();
         created.put("action", "CREATE");
+        created.put("before", null);
         created.put("after", accountSummary(user));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
                 "USER_CREATE", user.getUsername(), "SUCCESS", null, created);

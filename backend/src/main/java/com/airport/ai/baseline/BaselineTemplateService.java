@@ -81,8 +81,12 @@ public class BaselineTemplateService {
         template.setUpdatedBy(operator.getUsername());
         mapper.insert(template);
 
+        Map<String, Object> createDetail = new LinkedHashMap<>();
+        createDetail.put("action", "CREATE");
+        createDetail.put("before", null);
+        createDetail.put("after", templateSummary(template));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "BASELINE_TEMPLATE_CREATE", template.getTemplateName(), "SUCCESS", null);
+                "BASELINE_TEMPLATE_CREATE", template.getTemplateName(), "SUCCESS", null, createDetail);
         return template;
     }
 
@@ -95,6 +99,7 @@ public class BaselineTemplateService {
     public BaselineTemplate update(Long templateId, UpdateBaselineTemplateRequest request, User operator) {
         BaselineTemplate template = get(templateId);
         validateSteps(request.getSteps(), request.getInputParams());
+        Map<String, Object> before = templateSummary(template);
 
         template.setInputParams(toJson(request.getInputParams()));
         template.setSteps(toJson(assignStepSeq(request.getSteps())));
@@ -105,8 +110,12 @@ public class BaselineTemplateService {
         template.setTemplateVersion(nextVersion(template.getTemplateVersion()));
         mapper.update(template);
 
+        Map<String, Object> updateDetail = new LinkedHashMap<>();
+        updateDetail.put("action", "UPDATE");
+        updateDetail.put("before", before);
+        updateDetail.put("after", templateSummary(template));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "BASELINE_TEMPLATE_UPDATE", template.getTemplateName(), "SUCCESS", null);
+                "BASELINE_TEMPLATE_UPDATE", template.getTemplateName(), "SUCCESS", null, updateDetail);
         return template;
     }
 
@@ -248,11 +257,18 @@ public class BaselineTemplateService {
         if (!"DRY_RUN_PASSED".equals(template.getTemplateStatus())) {
             throw new BusinessException(ErrorCode.TEMPLATE_NOT_DRY_RUN_PASSED);
         }
+        String beforeStatus = template.getTemplateStatus();
         template.setTemplateStatus("ENABLED");
         template.setUpdatedAt(LocalDateTime.now());
         mapper.update(template);
+        Map<String, Object> enableDetail = new LinkedHashMap<>();
+        enableDetail.put("action", "ENABLE");
+        enableDetail.put("before", Map.of("templateStatus", beforeStatus == null ? "" : beforeStatus,
+                "templateVersion", template.getTemplateVersion() == null ? "" : template.getTemplateVersion()));
+        enableDetail.put("after", Map.of("templateStatus", "ENABLED",
+                "templateVersion", template.getTemplateVersion() == null ? "" : template.getTemplateVersion()));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "BASELINE_TEMPLATE_ENABLE", template.getTemplateName(), "SUCCESS", null);
+                "BASELINE_TEMPLATE_ENABLE", template.getTemplateName(), "SUCCESS", null, enableDetail);
         return template;
     }
 
@@ -260,11 +276,18 @@ public class BaselineTemplateService {
     @Transactional
     public void disable(Long templateId, User operator) {
         BaselineTemplate template = get(templateId);
+        String beforeStatus = template.getTemplateStatus();
         template.setTemplateStatus("DISABLED");
         template.setUpdatedAt(LocalDateTime.now());
         mapper.update(template);
+        Map<String, Object> disableDetail = new LinkedHashMap<>();
+        disableDetail.put("action", "DISABLE");
+        disableDetail.put("before", Map.of("templateStatus", beforeStatus == null ? "" : beforeStatus,
+                "templateVersion", template.getTemplateVersion() == null ? "" : template.getTemplateVersion()));
+        disableDetail.put("after", Map.of("templateStatus", "DISABLED",
+                "templateVersion", template.getTemplateVersion() == null ? "" : template.getTemplateVersion()));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "BASELINE_TEMPLATE_DISABLE", template.getTemplateName(), "SUCCESS", null);
+                "BASELINE_TEMPLATE_DISABLE", template.getTemplateName(), "SUCCESS", null, disableDetail);
     }
 
     @Transactional
@@ -273,9 +296,34 @@ public class BaselineTemplateService {
         if (Boolean.TRUE.equals(template.getIsPreset())) {
             throw new BusinessException(ErrorCode.PRESET_TEMPLATE_CANNOT_DELETE);
         }
+        Map<String, Object> before = templateSummary(template);
         mapper.deleteById(template.getId());
+        Map<String, Object> deleteDetail = new LinkedHashMap<>();
+        deleteDetail.put("action", "DELETE");
+        deleteDetail.put("before", before);
+        deleteDetail.put("after", null);
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "BASELINE_TEMPLATE_DELETE", template.getTemplateName(), "SUCCESS", null);
+                "BASELINE_TEMPLATE_DELETE", template.getTemplateName(), "SUCCESS", null, deleteDetail);
+    }
+
+    private Map<String, Object> templateSummary(BaselineTemplate t) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("templateName", t.getTemplateName());
+        m.put("taskFamily", t.getTaskFamily());
+        m.put("templateVersion", t.getTemplateVersion());
+        m.put("templateStatus", t.getTemplateStatus());
+        m.put("stepCount", safeStepCount(t.getSteps()));
+        m.put("inputParams", t.getInputParams());
+        m.put("steps", t.getSteps());
+        return m;
+    }
+
+    private int safeStepCount(String stepsJson) {
+        try {
+            return fromJsonSteps(stepsJson).size();
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /**

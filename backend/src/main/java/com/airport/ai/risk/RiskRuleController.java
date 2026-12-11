@@ -69,12 +69,19 @@ public class RiskRuleController {
         rule.setUpdatedBy(operator == null ? null : operator.getUsername());
         riskRuleMapper.insert(rule);
 
-        Map<String, Object> detail = new java.util.HashMap<>();
+        Map<String, Object> after = new java.util.LinkedHashMap<>();
+        after.put("ruleCode", rule.getRuleCode());
+        after.put("ruleContent", rule.getRuleContent());
+        after.put("enabled", rule.getEnabled());
+        after.put("ruleVersion", rule.getRuleVersion());
+        Map<String, Object> detail = new java.util.LinkedHashMap<>();
         detail.put("action", "CREATE");
         detail.put("ruleContent", rule.getRuleContent());
         detail.put("enabled", rule.getEnabled());
         detail.put("ruleVersion", rule.getRuleVersion());
         detail.put("ruleSetVersion", currentRuleSetVersion());
+        detail.put("before", null);
+        detail.put("after", after);
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
                 "RISK_RULE_CHANGE", ruleCode, "SUCCESS", null, detail);
         return ApiResponse.ok(rule);

@@ -111,11 +111,14 @@ public class DeviceService {
             loadSimulatorProfile(saved);
         }
 
-        java.util.Map<String, Object> detail = new java.util.HashMap<>();
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "CREATE");
         detail.put("deviceName", saved.getDeviceName());
         detail.put("deviceTypeCode", saved.getDeviceTypeCode());
         detail.put("accessEndpoint", saved.getAccessEndpoint());
         detail.put("accessCredentialRef", saved.getAccessCredentialRef());
+        detail.put("before", null);
+        detail.put("after", deviceSummary(saved));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
                 "DEVICE_CREATE", saved.getDeviceCode(), "SUCCESS", null, detail);
         return saved;
@@ -172,6 +175,7 @@ public class DeviceService {
     @Transactional
     public Device update(Long deviceId, UpdateDeviceRequest request, User operator) {
         Device device = get(deviceId);
+        java.util.Map<String, Object> before = deviceSummary(device);
         boolean credentialChanged = request.getAccessCredentialRef() != null
                 && !request.getAccessCredentialRef().isBlank()
                 && !device.getAccessCredentialRef().equals(request.getAccessCredentialRef());
@@ -217,11 +221,14 @@ public class DeviceService {
 
         deviceMapper.update(device);
         Device saved = device;
-        java.util.Map<String, Object> detail = new java.util.HashMap<>();
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "UPDATE");
         detail.put("deviceName", saved.getDeviceName());
         detail.put("accessEndpoint", saved.getAccessEndpoint());
         detail.put("accessCredentialRef", saved.getAccessCredentialRef());
         detail.put("credentialChanged", credentialChanged);
+        detail.put("before", before);
+        detail.put("after", deviceSummary(saved));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
                 "DEVICE_UPDATE", saved.getDeviceCode(), "SUCCESS", null, detail);
         return saved;
@@ -258,8 +265,13 @@ public class DeviceService {
         device.setConnectionTestDurationMs((System.nanoTime() - startedAt) / 1_000_000L);
         deviceMapper.update(device);
         Device saved = device;
+        java.util.Map<String, Object> testDetail = new java.util.LinkedHashMap<>();
+        testDetail.put("action", "CONNECTION_TEST");
+        testDetail.put("connectionTestStatus", saved.getConnectionTestStatus());
+        testDetail.put("connectionTestResult", saved.getConnectionTestResult());
+        testDetail.put("durationMs", saved.getConnectionTestDurationMs());
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_CONNECTION_TEST", saved.getDeviceCode(), saved.getConnectionTestStatus().equals("PASSED") ? "SUCCESS" : "FAILED", null);
+                "DEVICE_CONNECTION_TEST", saved.getDeviceCode(), saved.getConnectionTestStatus().equals("PASSED") ? "SUCCESS" : "FAILED", null, testDetail);
         return saved;
     }
 
@@ -281,13 +293,18 @@ public class DeviceService {
                                 "设备代理已归档，归档后不可恢复");
                     }
                     boolean wasDisabled = "DISABLED".equals(existing.getAgentStatus());
+                    java.util.Map<String, Object> beforeAgent = agentSummary(existing);
                     existing.setAgentStatus("ENABLED");
                     deviceAgentMapper.update(existing);
                     if (wasDisabled) {
                         deviceEventService.append(existing.getId(), "AGENT_ENABLED", "OPERATOR", null,
                                 "配置管理员" + operator.getUsername() + "重新启用设备代理" + existing.getAgentCode());
+                        java.util.Map<String, Object> enableDetail = new java.util.LinkedHashMap<>();
+                        enableDetail.put("action", "ENABLE");
+                        enableDetail.put("before", beforeAgent);
+                        enableDetail.put("after", agentSummary(existing));
                         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                                "DEVICE_AGENT_ENABLE", existing.getAgentCode(), "SUCCESS", null);
+                                "DEVICE_AGENT_ENABLE", existing.getAgentCode(), "SUCCESS", null, enableDetail);
                     }
                     return existing;
                 })
@@ -299,8 +316,12 @@ public class DeviceService {
                     DeviceAgent saved = createdAgent;
                     deviceEventService.append(saved.getId(), "AGENT_CREATED", "OPERATOR", null,
                             "配置管理员" + operator.getUsername() + "为设备" + device.getDeviceCode() + "创建启用代理");
+                    java.util.Map<String, Object> createDetail = new java.util.LinkedHashMap<>();
+                    createDetail.put("action", "CREATE");
+                    createDetail.put("before", null);
+                    createDetail.put("after", agentSummary(saved));
                     operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                            "DEVICE_AGENT_CREATE", saved.getAgentCode(), "SUCCESS", null);
+                            "DEVICE_AGENT_CREATE", saved.getAgentCode(), "SUCCESS", null, createDetail);
                     return saved;
                 });
         eventPublisher.publishEvent(new DeviceAgentBindingRequestedEvent(agent.getId()));
@@ -325,6 +346,7 @@ public class DeviceService {
         if ("INACTIVE".equals(status)) {
             releaseAgentOccupation(device);
         }
+        String beforeStatus = device.getDeviceStatus();
         device.setDeviceStatus(status);
         device.setUpdatedBy(operator.getUsername());
         device.setUpdatedAt(java.time.LocalDateTime.now());
@@ -344,18 +366,27 @@ public class DeviceService {
         if ("ACTIVE".equals(status)) {
             deviceAgentMapper.findByDeviceId(deviceId).ifPresent(agent -> {
                 if ("DISABLED".equals(agent.getAgentStatus())) {
+                    java.util.Map<String, Object> beforeAgent = agentSummary(agent);
                     agent.setAgentStatus("ENABLED");
                     deviceAgentMapper.update(agent);
                     deviceEventService.append(agent.getId(), "AGENT_ENABLED", "OPERATOR", null,
                             "设备" + device.getDeviceCode() + "重新启用，代理同步启用并恢复绑定");
+                    java.util.Map<String, Object> agentDetail = new java.util.LinkedHashMap<>();
+                    agentDetail.put("action", "ENABLE");
+                    agentDetail.put("before", beforeAgent);
+                    agentDetail.put("after", agentSummary(agent));
                     operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                            "DEVICE_AGENT_ENABLE", agent.getAgentCode(), "SUCCESS", null);
+                            "DEVICE_AGENT_ENABLE", agent.getAgentCode(), "SUCCESS", null, agentDetail);
                     eventPublisher.publishEvent(new DeviceAgentBindingRequestedEvent(agent.getId()));
                 }
             });
         }
+        java.util.Map<String, Object> statusDetail = new java.util.LinkedHashMap<>();
+        statusDetail.put("action", "STATUS_CHANGE");
+        statusDetail.put("before", java.util.Map.of("deviceStatus", beforeStatus == null ? "" : beforeStatus));
+        statusDetail.put("after", java.util.Map.of("deviceStatus", status));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_STATUS_CHANGE", device.getDeviceCode() + " -> " + status, "SUCCESS", null);
+                "DEVICE_STATUS_CHANGE", device.getDeviceCode() + " -> " + status, "SUCCESS", null, statusDetail);
     }
 
     /**
@@ -368,12 +399,17 @@ public class DeviceService {
         if ("DELETED".equals(device.getDeviceStatus())) {
             throw new BusinessException(ErrorCode.DEVICE_NOT_FOUND, "设备已删除，不可变更状态");
         }
+        String beforeStatus = device.getDeviceStatus();
         device.setDeviceStatus("ACTIVE");
         device.setUpdatedBy(operator.getUsername());
         device.setUpdatedAt(java.time.LocalDateTime.now());
         deviceMapper.update(device);
+        java.util.Map<String, Object> statusDetail = new java.util.LinkedHashMap<>();
+        statusDetail.put("action", "STATUS_CHANGE");
+        statusDetail.put("before", java.util.Map.of("deviceStatus", beforeStatus == null ? "" : beforeStatus));
+        statusDetail.put("after", java.util.Map.of("deviceStatus", "ACTIVE"));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_STATUS_CHANGE", device.getDeviceCode() + " -> ACTIVE", "SUCCESS", null);
+                "DEVICE_STATUS_CHANGE", device.getDeviceCode() + " -> ACTIVE", "SUCCESS", null, statusDetail);
     }
 
     static boolean sameDecimal(java.math.BigDecimal a, java.math.BigDecimal b) {
@@ -416,24 +452,63 @@ public class DeviceService {
     @Transactional
     public void delete(Long deviceId, User operator) {
         Device device = get(deviceId);
+        java.util.Map<String, Object> beforeDevice = deviceSummary(device);
         deviceAgentMapper.findByDeviceId(deviceId).ifPresent(agent -> {
             if (agent.getCurrentTaskId() != null || deviceAgentMapper.countActiveTaskAssignments(agent.getId()) > 0) {
                 throw new BusinessException(ErrorCode.DEVICE_HAS_ACTIVE_TASK);
             }
+            java.util.Map<String, Object> beforeAgent = agentSummary(agent);
             agent.setAgentStatus("ARCHIVED");
             agent.setOnlineStatus("OFFLINE");
             deviceAgentMapper.update(agent);
             deviceEventService.append(agent.getId(), "AGENT_ARCHIVED", "OPERATOR", null,
                     "设备" + device.getDeviceCode() + "被删除，代理同步归档，不可恢复");
+            java.util.Map<String, Object> archiveDetail = new java.util.LinkedHashMap<>();
+            archiveDetail.put("action", "ARCHIVE");
+            archiveDetail.put("before", beforeAgent);
+            archiveDetail.put("after", agentSummary(agent));
             operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                    "DEVICE_AGENT_ARCHIVE", agent.getAgentCode(), "SUCCESS", null);
+                    "DEVICE_AGENT_ARCHIVE", agent.getAgentCode(), "SUCCESS", null, archiveDetail);
         });
         device.setDeviceStatus("DELETED");
         device.setUpdatedBy(operator.getUsername());
         device.setUpdatedAt(java.time.LocalDateTime.now());
         deviceMapper.update(device);
+        java.util.Map<String, Object> deleteDetail = new java.util.LinkedHashMap<>();
+        deleteDetail.put("action", "DELETE");
+        deleteDetail.put("before", beforeDevice);
+        deleteDetail.put("after", null);
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "DEVICE_DELETE", device.getDeviceCode(), "SUCCESS", null);
+                "DEVICE_DELETE", device.getDeviceCode(), "SUCCESS", null, deleteDetail);
+    }
+
+    private java.util.Map<String, Object> deviceSummary(Device d) {
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("deviceCode", d.getDeviceCode());
+        m.put("deviceName", d.getDeviceName());
+        m.put("deviceTypeCode", d.getDeviceTypeCode());
+        m.put("deviceStatus", d.getDeviceStatus());
+        m.put("areaCode", d.getAreaCode());
+        m.put("positionX", d.getPositionX());
+        m.put("positionY", d.getPositionY());
+        m.put("accessEndpoint", d.getAccessEndpoint());
+        m.put("accessCredentialRef", d.getAccessCredentialRef());
+        m.put("statusReportInterval", d.getStatusReportInterval());
+        m.put("connectionTestStatus", d.getConnectionTestStatus());
+        m.put("isSimulator", d.getIsSimulator());
+        m.put("simulatedDeviceType", d.getSimulatedDeviceType());
+        m.put("remark", d.getRemark());
+        return m;
+    }
+
+    private java.util.Map<String, Object> agentSummary(DeviceAgent a) {
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("agentCode", a.getAgentCode());
+        m.put("agentStatus", a.getAgentStatus());
+        m.put("onlineStatus", a.getOnlineStatus());
+        m.put("workStatus", a.getWorkStatus());
+        m.put("currentTaskId", a.getCurrentTaskId());
+        return m;
     }
 
     private void requirePresetArea(String areaCode) {

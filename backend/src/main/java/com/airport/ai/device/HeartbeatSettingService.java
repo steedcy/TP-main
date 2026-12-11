@@ -49,8 +49,12 @@ public class HeartbeatSettingService {
         }
         int before = timeoutSeconds();
         mapper.upsert(KEY, String.valueOf(seconds), operator.getUsername());
+        java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
+        detail.put("action", "UPDATE");
+        detail.put("before", java.util.Map.of("heartbeatTimeoutSeconds", before));
+        detail.put("after", java.util.Map.of("heartbeatTimeoutSeconds", seconds));
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                "HEARTBEAT_TIMEOUT_UPDATE", before + "s -> " + seconds + "s", "SUCCESS", null);
+                "HEARTBEAT_TIMEOUT_UPDATE", before + "s -> " + seconds + "s", "SUCCESS", null, detail);
         return seconds;
     }
 }

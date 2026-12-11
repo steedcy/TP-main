@@ -300,6 +300,9 @@ public class PlanningModelConfigService {
         if (items == null || items.isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR, "至少需要保留一个规划模型配置");
         }
+        Map<String, Object> beforeSummary = modelConfigSummary(
+                failoverClient.activeMode(), failoverClient.activeModelId(),
+                failoverClient.isFallbackEnabled(), failoverClient.orderedSlots());
         Map<String, FailoverChatClient.ManagedSlot> existingById = new HashMap<>();
         for (FailoverChatClient.ManagedSlot s : failoverClient.orderedSlots()) {
             existingById.put(s.id(), s);
@@ -378,13 +381,23 @@ public class PlanningModelConfigService {
                         .append(")");
             }
             sb.append("]");
+            Map<String, Object> afterSummary = modelConfigSummary(
+                    failoverClient.activeMode(), failoverClient.activeModelId(),
+                    failoverClient.isFallbackEnabled(), failoverClient.orderedSlots());
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("action", "UPDATE");
+            detail.put("before", beforeSummary);
+            detail.put("after", afterSummary);
             operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                    "PLANNING_MODEL_CONFIG_UPDATE", sb.toString(), "SUCCESS", null);
+                    "PLANNING_MODEL_CONFIG_UPDATE", sb.toString(), "SUCCESS", null, detail);
         }
         return currentView();
     }
 
     private Map<String, Object> updateLegacyTwoSlot(UpdateRequest req, User operator) {
+        Map<String, Object> beforeSummary = modelConfigSummary(
+                failoverClient.activeMode(), failoverClient.activeModelId(),
+                failoverClient.isFallbackEnabled(), failoverClient.orderedSlots());
         ClaudeChatClient claude = failoverClient.claudeSecondary();
         String nextKimiUrl = blankOr(req.moonshotBaseUrl(), moonshotClient.baseUrl());
         String nextKimiModel = blankOr(req.moonshotModel(),
@@ -445,10 +458,41 @@ public class PlanningModelConfigService {
                     + ", fallbackEnabled=" + failoverClient.isFallbackEnabled()
                     + ", secondary=" + nextClaudeModel
                     + "(key=" + (nextClaudeKey.isBlank() ? "UNSET" : CredentialMasker.mask(nextClaudeKey)) + ")";
+            Map<String, Object> afterSummary = modelConfigSummary(
+                    failoverClient.activeMode(), failoverClient.activeModelId(),
+                    failoverClient.isFallbackEnabled(), failoverClient.orderedSlots());
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("action", "UPDATE");
+            detail.put("before", beforeSummary);
+            detail.put("after", afterSummary);
             operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
-                    "PLANNING_MODEL_CONFIG_UPDATE", summary, "SUCCESS", null);
+                    "PLANNING_MODEL_CONFIG_UPDATE", summary, "SUCCESS", null, detail);
         }
         return currentView();
+    }
+
+    private Map<String, Object> modelConfigSummary(String activeMode, String activeModelId,
+                                                   boolean fallbackEnabled,
+                                                   List<FailoverChatClient.ManagedSlot> slots) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("activeMode", activeMode);
+        summary.put("activeModelId", activeModelId);
+        summary.put("fallbackEnabled", fallbackEnabled);
+        List<Map<String, Object>> modelSummaries = new ArrayList<>();
+        if (slots != null) {
+            for (FailoverChatClient.ManagedSlot s : slots) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", s.id());
+                item.put("displayName", s.displayName());
+                item.put("baseUrl", s.baseUrl());
+                item.put("model", s.model());
+                item.put("enabled", s.enabled());
+                item.put("apiKey", (s.apiKey() == null || s.apiKey().isBlank()) ? "UNSET" : CredentialMasker.mask(s.apiKey()));
+                modelSummaries.add(item);
+            }
+        }
+        summary.put("models", modelSummaries);
+        return summary;
     }
 
     public boolean hasLiveModelKey() {
