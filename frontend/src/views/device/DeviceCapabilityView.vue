@@ -1,6 +1,6 @@
 <template>
   <div>
-    <a-page-header :title="`能力管理 - ${deviceCode}`" @back="$router.push('/devices')" />
+    <a-page-header :title="`能力管理 - ${deviceCode}`" @back="handleBack" />
     <a-space style="margin-bottom: 16px">
       <a-button type="primary" @click="openForm(null)">新增能力</a-button>
       <a-select
@@ -102,8 +102,9 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
+import { useNavigationStore } from '../../store/navigation'
 import {
   listDeviceCapabilities, createDeviceCapability, updateDeviceCapability,
   testDeviceCapability, updateDeviceCapabilityStatus,
@@ -114,7 +115,13 @@ import { capabilityLabel } from '../../constants/capability'
 import ParamTableEditor from '../../components/ParamTableEditor.vue'
 
 const route = useRoute()
+const router = useRouter()
+const navigationStore = useNavigationStore()
 const deviceCode = route.params.deviceCode
+
+function handleBack() {
+  navigationStore.goBack(router, '/devices')
+}
 
 const list = ref([])
 const supportedCapabilities = ref([])

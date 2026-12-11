@@ -189,7 +189,6 @@
           placeholder="调用类型"
           allow-clear
           style="width: 140px"
-          @change="handleSearchLogs"
         >
           <a-select-option value="GOAL_UNDERSTANDING">目标理解</a-select-option>
           <a-select-option value="PLAN_GENERATION">计划生成</a-select-option>
@@ -200,7 +199,6 @@
           placeholder="命中顺位/通道"
           allow-clear
           style="width: 140px"
-          @change="handleSearchLogs"
         >
           <a-select-option value="PRIORITY_1">第1顺位</a-select-option>
           <a-select-option value="PRIORITY_2">第2顺位</a-select-option>
@@ -223,7 +221,6 @@
           placeholder="调用状态"
           allow-clear
           style="width: 120px"
-          @change="handleSearchLogs"
         >
           <a-select-option value="SUCCESS">成功</a-select-option>
           <a-select-option value="FAILED">失败</a-select-option>
@@ -231,7 +228,6 @@
         <a-range-picker
           v-model:value="logTimeRange"
           format="YYYY-MM-DD"
-          @change="handleSearchLogs"
         />
         <a-button type="primary" :loading="logsLoading" @click="handleSearchLogs">查询</a-button>
         <a-button @click="handleResetLogs">重置</a-button>

@@ -1,6 +1,6 @@
 <template>
-  <a-space style="margin-bottom: 16px">
-    <a-select v-model:value="filterType" placeholder="异常类型" style="width: 180px" allow-clear @change="fetchList">
+  <a-space style="margin-bottom: 16px" wrap>
+    <a-select v-model:value="filterType" placeholder="异常类型" style="width: 180px" allow-clear>
       <a-select-option value="AGENT_OFFLINE">设备离线</a-select-option>
       <a-select-option value="CAPABILITY_GAP">能力缺口</a-select-option>
       <a-select-option value="EXECUTION_TIMEOUT">执行超时</a-select-option>
@@ -20,6 +20,8 @@
       <a-radio-button value="active">待处理（{{ counts.active }}）</a-radio-button>
       <a-radio-button value="history">历史归档（{{ counts.history }}）</a-radio-button>
     </a-radio-group>
+    <a-button type="primary" @click="handleSearch">查询</a-button>
+    <a-button @click="handleReset">重置</a-button>
   </a-space>
 
   <a-table :dataSource="exceptions" :columns="columns" rowKey="id" size="small">
@@ -68,12 +70,21 @@ function onScopeChange() {
   if (filterStatus.value && scope.value !== 'all' && scopeForStatus(filterStatus.value) !== scope.value) {
     filterStatus.value = undefined
   }
-  fetchList()
 }
 
 function onStatusChange() {
   // 选了具体处置状态就切到对应范围，避免“选了已处置却因范围为待处理而什么都看不到”
   if (filterStatus.value) scope.value = scopeForStatus(filterStatus.value)
+}
+
+function handleSearch() {
+  fetchList()
+}
+
+function handleReset() {
+  filterType.value = undefined
+  filterStatus.value = undefined
+  scope.value = 'all'
   fetchList()
 }
 

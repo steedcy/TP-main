@@ -3,15 +3,18 @@
     <a-col :span="9">
       <!-- 对应5.7.1界面元素：任务编号、时间范围、任务族/状态筛选 -->
       <a-space direction="vertical" style="width: 100%; margin-bottom: 12px">
-        <a-input v-model:value="filters.taskCode" placeholder="任务编号（精确）" @pressEnter="fetchList" />
-        <a-range-picker v-model:value="timeRange" format="YYYY-MM-DD" style="width: 100%" @change="fetchList" />
-        <a-select v-model:value="filters.taskFamily" placeholder="任务族" allow-clear style="width: 100%" @change="fetchList">
+        <a-input v-model:value="filters.taskCode" placeholder="任务编号（精确）" allow-clear @pressEnter="fetchList" />
+        <a-range-picker v-model:value="timeRange" format="YYYY-MM-DD" style="width: 100%" />
+        <a-select v-model:value="filters.taskFamily" placeholder="任务族" allow-clear style="width: 100%">
           <a-select-option v-for="d in taskDefinitions" :key="d.definitionCode" :value="d.definitionCode">{{ d.taskName }}</a-select-option>
         </a-select>
-        <a-select v-model:value="filters.status" placeholder="任务状态" allow-clear style="width: 100%" @change="fetchList">
+        <a-select v-model:value="filters.status" placeholder="任务状态" allow-clear style="width: 100%">
           <a-select-option v-for="s in statusOptions" :key="s.key" :value="s.key">{{ s.label }}</a-select-option>
         </a-select>
-        <a-button type="primary" block @click="fetchList">查询</a-button>
+        <div style="display: flex; gap: 8px">
+          <a-button type="primary" style="flex: 1" @click="fetchList">查询</a-button>
+          <a-button style="flex: 1" @click="handleReset">重置</a-button>
+        </div>
       </a-space>
 
       <!-- 异常路径2a：查询条件命中记录为空，展示空态提示 -->
@@ -248,6 +251,14 @@ const preservedResults = computed(() => {
       }
     })
 })
+
+function handleReset() {
+  filters.taskCode = ''
+  filters.taskFamily = undefined
+  filters.status = undefined
+  timeRange.value = [dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')]
+  fetchList()
+}
 
 async function fetchList() {
   const params = { taskCode: filters.taskCode || undefined, taskFamily: filters.taskFamily, status: filters.status, size: 200 }

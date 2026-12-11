@@ -1,15 +1,16 @@
 <template>
   <div>
     <a-space style="margin-bottom: 16px" wrap>
-      <a-input v-model:value="filters.username" placeholder="操作人" style="width: 140px" @pressEnter="fetchList" />
-      <a-select v-model:value="filters.operationType" placeholder="操作类型" allow-clear style="width: 200px" @change="fetchList">
+      <a-input v-model:value="filters.username" placeholder="操作人" allow-clear style="width: 140px" @pressEnter="handleSearch" />
+      <a-select v-model:value="filters.operationType" placeholder="操作类型" allow-clear style="width: 200px">
         <a-select-option v-for="opt in operationTypeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</a-select-option>
       </a-select>
-      <a-select v-model:value="filters.operationResult" placeholder="操作结果" allow-clear style="width: 120px" @change="fetchList">
+      <a-select v-model:value="filters.operationResult" placeholder="操作结果" allow-clear style="width: 120px">
         <a-select-option v-for="opt in operationResultOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</a-select-option>
       </a-select>
-      <a-range-picker v-model:value="timeRange" format="YYYY-MM-DD" @change="fetchList" />
-      <a-button type="primary" @click="fetchList">查询</a-button>
+      <a-range-picker v-model:value="timeRange" format="YYYY-MM-DD" />
+      <a-button type="primary" @click="handleSearch">查询</a-button>
+      <a-button @click="handleReset">重置</a-button>
     </a-space>
 
     <a-table :dataSource="list" :columns="columns" rowKey="id" :pagination="pagination" @change="handleTableChange">
@@ -217,6 +218,20 @@ async function fetchList() {
   const resp = await listOperationLogs(params)
   list.value = resp.data.content || resp.data
   pagination.total = resp.data.totalElements || 0
+}
+
+function handleSearch() {
+  pagination.current = 1
+  fetchList()
+}
+
+function handleReset() {
+  filters.username = ''
+  filters.operationType = undefined
+  filters.operationResult = undefined
+  timeRange.value = [dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')]
+  pagination.current = 1
+  fetchList()
 }
 
 function handleTableChange(pag) {

@@ -24,6 +24,9 @@
     </a-tabs>
 
     <a-drawer v-model:open="detailVisible" title="设备类型详情" width="900px" placement="right">
+      <template #extra>
+        <a-button size="small" @click="detailVisible = false">返回</a-button>
+      </template>
       <template v-if="detail">
         <a-descriptions :column="1" bordered size="small" style="margin-bottom: 16px">
           <a-descriptions-item label="设备类型编码">{{ detail.deviceTypeCode }}</a-descriptions-item>

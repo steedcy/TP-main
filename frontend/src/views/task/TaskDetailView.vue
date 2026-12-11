@@ -490,8 +490,10 @@ import request from '../../api/request'
 import { getTask, getTaskEvents, getPlanVersions, getContextSnapshots, getStepAssignments, getTaskModelCalls, clarifyTask, manualAction, terminateTask, getMapLayout } from '../../api/task'
 import ModelCallDetailView from '../../components/ModelCallDetailView.vue'
 import { formatDateTime } from '../../utils/dateTime'
+import { useNavigationStore } from '../../store/navigation'
 
 const authStore = useAuthStore()
+const navigationStore = useNavigationStore()
 const isOperator = computed(() => authStore.role === 'OPERATOR')
 const route = useRoute()
 const router = useRouter()
@@ -907,8 +909,8 @@ function leaveIfMissing(error) {
   if (error?.response?.status !== 404 || leaving) return false
   leaving = true
   if (pollTimer) clearInterval(pollTimer)
-  message.warning(`任务#${taskId}不存在或已归档，已返回任务列表`)
-  router.replace('/tasks')
+  message.warning(`任务#${taskId}不存在或已归档，已返回上一级`)
+  navigationStore.goBack(router, '/tasks', { replace: true })
   return true
 }
 

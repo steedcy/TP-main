@@ -1,14 +1,16 @@
 <template>
   <div>
-    <a-space style="margin-bottom: 16px">
-      <a-select v-model:value="filters.deviceTypeCode" style="width: 180px" placeholder="按设备类型筛选" allow-clear @change="fetchList">
+    <a-space style="margin-bottom: 16px" wrap>
+      <a-select v-model:value="filters.deviceTypeCode" style="width: 180px" placeholder="按设备类型筛选" allow-clear>
         <a-select-option v-for="t in deviceTypes" :key="t.value" :value="t.value">{{ t.label }}</a-select-option>
       </a-select>
-      <a-select v-model:value="filters.onlineStatus" style="width: 140px" placeholder="按在线状态筛选" allow-clear @change="fetchList">
+      <a-select v-model:value="filters.onlineStatus" style="width: 140px" placeholder="按在线状态筛选" allow-clear>
         <a-select-option value="ONLINE">在线</a-select-option>
         <a-select-option value="OFFLINE">离线</a-select-option>
       </a-select>
-      <a-input v-model:value="filters.keyword" placeholder="按名称/编码检索" style="width: 200px" @pressEnter="fetchList" allow-clear @change="fetchList" />
+      <a-input v-model:value="filters.keyword" placeholder="按名称/编码检索" style="width: 200px" allow-clear @pressEnter="handleSearch" />
+      <a-button type="primary" @click="handleSearch">查询</a-button>
+      <a-button @click="handleReset">重置</a-button>
       <a-button type="primary" @click="openCreate">新增设备</a-button>
       <a-popconfirm
         title="将为所有空闲托管仿真体自动重签发令牌并重启同步接入（执行中任务设备自动跳过），确认继续？"
@@ -274,8 +276,22 @@ async function fetchList() {
   pagination.total = resp.data.totalElements
 }
 
+function handleSearch() {
+  pagination.current = 1
+  fetchList()
+}
+
+function handleReset() {
+  filters.deviceTypeCode = undefined
+  filters.onlineStatus = undefined
+  filters.keyword = ''
+  pagination.current = 1
+  fetchList()
+}
+
 function handleTableChange(pag) {
   pagination.current = pag.current
+  pagination.pageSize = pag.pageSize || pagination.pageSize
   fetchList()
 }
 

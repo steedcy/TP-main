@@ -2,17 +2,18 @@
   <div>
     <a-space style="margin-bottom: 16px" wrap>
       <a-button type="primary" @click="submitVisible = true">提交任务</a-button>
-      <a-input v-model:value="filterTaskCode" placeholder="任务编号" style="width: 180px" @pressEnter="onFilterChange" />
+      <a-input v-model:value="filterTaskCode" placeholder="任务编号" allow-clear style="width: 180px" @pressEnter="onFilterChange" />
       <a-input v-model:value="filterGoalKeyword" placeholder="目标关键字" style="width: 180px" allow-clear
                :maxlength="100" data-testid="goal-keyword" @pressEnter="onFilterChange" />
-      <a-select v-model:value="filterStatus" style="width: 160px" placeholder="按状态筛选" allow-clear @change="onFilterChange">
+      <a-select v-model:value="filterStatus" style="width: 160px" placeholder="按状态筛选" allow-clear>
         <a-select-option v-for="s in statusOptions" :key="s.key" :value="s.key">{{ s.label }}</a-select-option>
       </a-select>
-      <a-select v-model:value="filterTaskFamily" style="width: 180px" placeholder="按任务族筛选" allow-clear @change="onFilterChange">
+      <a-select v-model:value="filterTaskFamily" style="width: 180px" placeholder="按任务族筛选" allow-clear>
         <a-select-option v-for="d in allTaskDefinitions" :key="d.definitionCode" :value="d.definitionCode">{{ d.taskName }}</a-select-option>
       </a-select>
-      <a-range-picker v-model:value="filterTimeRange" format="YYYY-MM-DD" value-format="YYYY-MM-DD" @change="onFilterChange" />
-      <a-button @click="onFilterChange">查询</a-button>
+      <a-range-picker v-model:value="filterTimeRange" format="YYYY-MM-DD" value-format="YYYY-MM-DD" />
+      <a-button type="primary" @click="onFilterChange">查询</a-button>
+      <a-button @click="handleReset">重置</a-button>
     </a-space>
 
     <a-table :dataSource="list" :columns="columns" rowKey="id" :rowClassName="rowClassName"
@@ -379,6 +380,16 @@ function handleTableChange(pag) {
 }
 
 function onFilterChange() {
+  pagination.current = 1
+  fetchList()
+}
+
+function handleReset() {
+  filterTaskCode.value = ''
+  filterGoalKeyword.value = ''
+  filterStatus.value = undefined
+  filterTaskFamily.value = undefined
+  filterTimeRange.value = null
   pagination.current = 1
   fetchList()
 }

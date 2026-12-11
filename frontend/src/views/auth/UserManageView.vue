@@ -1,11 +1,13 @@
 <template>
   <div>
-    <a-space style="margin-bottom: 16px">
-      <a-select v-model:value="filterStatus" style="width: 160px" placeholder="按状态筛选" allow-clear @change="fetchList">
+    <a-space style="margin-bottom: 16px" wrap>
+      <a-select v-model:value="filterStatus" style="width: 160px" placeholder="按状态筛选" allow-clear>
         <a-select-option value="ACTIVE">正常</a-select-option>
         <a-select-option value="LOCKED">已锁定</a-select-option>
         <a-select-option value="INACTIVE">已停用</a-select-option>
       </a-select>
+      <a-button type="primary" @click="handleSearch">查询</a-button>
+      <a-button @click="handleReset">重置</a-button>
       <a-button type="primary" @click="createVisible = true">新增账号</a-button>
     </a-space>
 
@@ -134,8 +136,20 @@ async function fetchList() {
   pagination.total = resp.data.totalElements
 }
 
+function handleSearch() {
+  pagination.current = 1
+  fetchList()
+}
+
+function handleReset() {
+  filterStatus.value = undefined
+  pagination.current = 1
+  fetchList()
+}
+
 function handleTableChange(pag) {
   pagination.current = pag.current
+  pagination.pageSize = pag.pageSize || pagination.pageSize
   fetchList()
 }
 

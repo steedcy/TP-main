@@ -1,15 +1,17 @@
 <template>
   <div>
-    <a-space style="margin-bottom: 16px">
-      <a-select v-model:value="filters.agentStatus" style="width: 140px" placeholder="代理状态" allow-clear @change="fetchList">
+    <a-space style="margin-bottom: 16px" wrap>
+      <a-select v-model:value="filters.agentStatus" style="width: 140px" placeholder="代理状态" allow-clear>
         <a-select-option value="ENABLED">启用</a-select-option>
         <a-select-option value="DISABLED">停用</a-select-option>
         <a-select-option value="ARCHIVED">归档</a-select-option>
       </a-select>
-      <a-select v-model:value="filters.onlineStatus" style="width: 140px" placeholder="在线状态" allow-clear @change="fetchList">
+      <a-select v-model:value="filters.onlineStatus" style="width: 140px" placeholder="在线状态" allow-clear>
         <a-select-option value="ONLINE">在线</a-select-option>
         <a-select-option value="OFFLINE">离线</a-select-option>
       </a-select>
+      <a-button type="primary" @click="handleSearch">查询</a-button>
+      <a-button @click="handleReset">重置</a-button>
     </a-space>
 
     <a-space v-if="isConfigAdmin" style="margin-left: 16px">
@@ -70,6 +72,9 @@
     </a-table>
 
     <a-drawer :open="!!detail" title="设备代理详情" width="480" @close="detail = null">
+      <template #extra>
+        <a-button size="small" @click="detail = null">返回</a-button>
+      </template>
       <a-descriptions v-if="detail" bordered :column="1" size="small">
         <a-descriptions-item label="代理编号">{{ detail.agentId }}</a-descriptions-item>
         <a-descriptions-item label="设备">{{ detail.deviceName }}（{{ detail.deviceCode }}）</a-descriptions-item>
@@ -150,8 +155,21 @@ async function fetchList() {
   pagination.total = resp.data.totalElements
 }
 
+function handleSearch() {
+  pagination.current = 1
+  fetchList()
+}
+
+function handleReset() {
+  filters.agentStatus = undefined
+  filters.onlineStatus = undefined
+  pagination.current = 1
+  fetchList()
+}
+
 function handleTableChange(pag) {
   pagination.current = pag.current
+  pagination.pageSize = pag.pageSize || pagination.pageSize
   fetchList()
 }
 
