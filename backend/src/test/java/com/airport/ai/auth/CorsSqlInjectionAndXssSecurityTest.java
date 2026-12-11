@@ -57,6 +57,7 @@ import com.airport.ai.taskdef.TaskDefinitionMapper;
 import com.airport.ai.taskdef.TaskDefinitionService;
 import com.airport.ai.taskdef.dto.CreateTaskDefinitionRequest;
 import com.airport.ai.taskdef.dto.UpdateTaskDefinitionRequest;
+import com.airport.ai.testsupport.TestSecurityFixtures;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -488,7 +489,7 @@ class CorsSqlInjectionAndXssSecurityTest {
         UserService uService = new UserService(uMapper, new BCryptPasswordEncoder(), mock(OperationLogService.class));
         com.airport.ai.auth.dto.CreateUserRequest createUserReq = new com.airport.ai.auth.dto.CreateUserRequest();
         createUserReq.setUsername("op_xss");
-        createUserReq.setPassword("Pass1234!");
+        createUserReq.setPassword(TestSecurityFixtures.randomStrongSecret());
         createUserReq.setRealName("张操作<script>alert(1)</script>");
         createUserReq.setRole("OPERATOR");
         createUserReq.setContact("010-8888<img onerror=alert(1)>");

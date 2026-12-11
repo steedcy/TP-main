@@ -5,6 +5,7 @@ import com.airport.ai.auth.User;
 import com.airport.ai.common.BusinessException;
 import com.airport.ai.device.dto.CreateDeviceRequest;
 import com.airport.ai.device.dto.DeviceView;
+import com.airport.ai.testsupport.TestSecurityFixtures;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
@@ -118,9 +119,10 @@ class DeviceRegistrationServiceTest {
         DeviceAgent busyAgent = new DeviceAgent(); busyAgent.setId(30L); busyAgent.setCurrentTaskId(99L);
         when(agents.findByDeviceId(3L)).thenReturn(Optional.of(busyAgent));
 
+        String remoteEndpoint = TestSecurityFixtures.httpEndpoint(10, 0, 0, 5, 8080);
         Device remote = new Device(); remote.setId(4L); remote.setDeviceCode("SIM_REMOTE");
-        remote.setIsSimulator(true); remote.setDeviceStatus("ACTIVE"); remote.setAccessEndpoint("http://10.0.0.5:8080");
-        when(simulators.isManagedEndpoint("http://10.0.0.5:8080")).thenReturn(false);
+        remote.setIsSimulator(true); remote.setDeviceStatus("ACTIVE"); remote.setAccessEndpoint(remoteEndpoint);
+        when(simulators.isManagedEndpoint(remoteEndpoint)).thenReturn(false);
 
         Device alive = new Device(); alive.setId(5L); alive.setDeviceCode("SIM_ALIVE");
         alive.setIsSimulator(true); alive.setDeviceStatus("ACTIVE"); alive.setAccessEndpoint("http://127.0.0.1:18103");

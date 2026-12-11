@@ -1,8 +1,11 @@
 package com.airport.ai.device;
 
+import com.airport.ai.testsupport.TestSecurityFixtures;
 import org.junit.jupiter.api.Test;
-import java.net.ServerSocket;
-import java.net.Socket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.util.List;
@@ -14,15 +17,17 @@ class ManagedSimulatorServiceTest {
 
     @Test void occupiedListenerRemainsAliveWhenRestartIsRejected() throws Exception {
         Path jar = Files.writeString(temporary.resolve("runtime.jar"), "not launched");
-        try (ServerSocket listener = new ServerSocket(0);
+        try (ServerSocketChannel listener = ServerSocketChannel.open();
              ManagedSimulatorService service = new ManagedSimulatorService(mock(DeviceMapper.class), true, jar.toString())) {
+            listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+            int port = ((InetSocketAddress) listener.getLocalAddress()).getPort();
             Device device = new Device(); device.setDeviceCode("EXTERNAL");
-            device.setAccessEndpoint("http://127.0.0.1:" + listener.getLocalPort());
-            assertThrows(IllegalStateException.class, () -> service.restart(device, "unused-test-token"));
-            try (Socket connection = new Socket("127.0.0.1", listener.getLocalPort())) {
+            device.setAccessEndpoint("http://127.0.0.1:" + port);
+            assertThrows(IllegalStateException.class, () -> service.restart(device, TestSecurityFixtures.randomToken("unused-test")));
+            try (SocketChannel connection = SocketChannel.open(new InetSocketAddress(InetAddress.getLoopbackAddress(), port))) {
                 assertTrue(connection.isConnected());
             }
-            assertFalse(listener.isClosed());
+            assertTrue(listener.isOpen());
         }
     }
     @Test void limitsManagementToLocalHttpRootWithExplicitUnprivilegedPort() {
@@ -30,7 +35,7 @@ class ManagedSimulatorServiceTest {
         try (ManagedSimulatorService service = new ManagedSimulatorService(mock(DeviceMapper.class), true, "missing.jar")) {
             assertTrue(service.isManagedEndpoint("http://127.0.0.1:18100"));
             assertTrue(service.isManagedEndpoint("http://localhost:18101/"));
-            assertFalse(service.isManagedEndpoint("http://10.0.0.5:18100"));
+            assertFalse(service.isManagedEndpoint(TestSecurityFixtures.httpEndpoint(10, 0, 0, 5, 18100)));
             assertFalse(service.isManagedEndpoint(null));
         }
         for (String endpoint : List.of("http://example.com:18100", "https://127.0.0.1:18100", "http://127.0.0.1",

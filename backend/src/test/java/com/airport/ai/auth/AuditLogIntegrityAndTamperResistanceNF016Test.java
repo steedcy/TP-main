@@ -38,6 +38,7 @@ import com.airport.ai.task.TaskStepAssignment;
 import com.airport.ai.task.TaskStepAssignmentMapper;
 import com.airport.ai.task.dto.SubmitTaskRequest;
 import com.airport.ai.taskdef.TaskDefinitionService;
+import com.airport.ai.testsupport.TestSecurityFixtures;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -163,7 +164,8 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         sysAdmin.setUsername("sysadmin");
         sysAdmin.setRole("SYSTEM_ADMIN");
 
-        operationLogService.record(1L, "sysadmin", "SYSTEM_ADMIN", "USER_CREATE", "operator01", "SUCCESS", "10.0.0.1",
+        operationLogService.record(1L, "sysadmin", "SYSTEM_ADMIN", "USER_CREATE", "operator01", "SUCCESS",
+                TestSecurityFixtures.testIp(10, 0, 0, 1),
                 Map.of("action", "CREATE", "after", Map.of("username", "operator01", "role", "OPERATOR")));
         OperationLog seededLog = persistedLogs.get(0);
         Long logId = seededLog.getId();
@@ -287,26 +289,30 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         String longUsernameWithEmoji = "operator_🚀_" + "a".repeat(300) + "✈️";
 
         // 构造包含不可变 Map.of、List.of、数组、Java 8 LocalDateTime、敏感凭据、旅客隐私字段的复杂嵌套结构
+        String sampleDeviceToken = TestSecurityFixtures.randomToken("dev-tok");
+        String sampleApiKey = TestSecurityFixtures.randomToken("sk-api");
+        String samplePlainSecret = TestSecurityFixtures.randomStrongSecret();
+        String sampleAccessToken = TestSecurityFixtures.randomToken("bearer");
         Map<String, Object> complexDetail = new LinkedHashMap<>();
         complexDetail.put("action", "COMPLEX_FAILURE_DIAGNOSIS");
         complexDetail.put("occurredAt", LocalDateTime.of(2026, 11, 10, 23, 0, 0));
         complexDetail.put("longErrorDescription", twelveKbError);
         complexDetail.put("immutableNestedMap", Map.of(
                 "subAction", "FALLBACK_TO_BASELINE",
-                "deviceToken", "secret-device-token-99887766",
+                "deviceToken", sampleDeviceToken,
                 "deepList", List.of(
-                        Map.of("stepSeq", 1, "status", "COMPLETED", "apiKey", "sk-secret-api-key-123456"),
+                        Map.of("stepSeq", 1, "status", "COMPLETED", "apiKey", sampleApiKey),
                         Map.of("stepSeq", 2, "status", "FAILED", "errorDetail", twelveKbError)
                 )
         ));
         complexDetail.put("arrayPayload", new Object[]{
-                Map.of("channel", "FLIGHT_DISPLAY", "password", "PlaintextPass#2026"),
+                Map.of("channel", "FLIGHT_DISPLAY", "password", samplePlainSecret),
                 "normal-string-element-中文测试-🧳"
         });
         complexDetail.put("passengerName", "张三"); // 应被隐私卫士自动剔除
 
         operationLogService.record(99L, longUsernameWithEmoji, "OPERATOR", "TASK_MANUAL_ACTION",
-                longTarget, "FAILED", "192.168.10.88", complexDetail);
+                longTarget, "FAILED", TestSecurityFixtures.testIp(192, 168, 10, 88), complexDetail);
 
         assertEquals(1, persistedLogs.size());
         OperationLog savedLog = persistedLogs.get(0);
@@ -330,9 +336,9 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         assertEquals("normal-string-element-中文测试-🧳", root.get("arrayPayload").get(1).asText());
 
         // 4) 验证嵌套不可变 Map/List/Array 中的敏感凭据全部被掩码，旅客身份字段被剥离
-        assertFalse(savedLog.getDetail().contains("secret-device-token-99887766"));
-        assertFalse(savedLog.getDetail().contains("sk-secret-api-key-123456"));
-        assertFalse(savedLog.getDetail().contains("PlaintextPass#2026"));
+        assertFalse(savedLog.getDetail().contains(sampleDeviceToken));
+        assertFalse(savedLog.getDetail().contains(sampleApiKey));
+        assertFalse(savedLog.getDetail().contains(samplePlainSecret));
         assertFalse(savedLog.getDetail().contains("张三"));
         assertNull(root.get("passengerName"));
 
@@ -340,14 +346,14 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         String taskEventJson = MAPPER.writeValueAsString(Map.of(
                 "summary", "任务执行异常恢复失败: " + twelveKbError,
                 "errorDescription", twelveKbError,
-                "accessToken", "bearer-secret-xyz987"
+                "accessToken", sampleAccessToken
         ));
         TaskEvent savedTaskEvent = taskEventService.append(88L, "STEP_FAILED", "SYSTEM",
                 "ERR_LONG_REASON_" + "X".repeat(300), taskEventJson);
         assertNotNull(savedTaskEvent.getDetail());
         JsonNode eventNode = MAPPER.readTree(savedTaskEvent.getDetail());
         assertEquals(twelveKbError, eventNode.get("errorDescription").asText());
-        assertFalse(savedTaskEvent.getDetail().contains("bearer-secret-xyz987"), "TaskEvent 内嵌 JSON 中的敏感凭据也须脱敏");
+        assertFalse(savedTaskEvent.getDetail().contains(sampleAccessToken), "TaskEvent 内嵌 JSON 中的敏感凭据也须脱敏");
         assertThat(savedTaskEvent.getReasonCode().length()).isLessThanOrEqualTo(256);
 
         DeviceEvent savedDeviceEvent = deviceEventService.appendMessage(77L, "EXECUTION_FEEDBACK",
@@ -371,13 +377,31 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
 
         AuthService authService = new AuthService(userMapper, passwordEncoder, sessionService, operationLogService, 3);
 
+        String passA = TestSecurityFixtures.randomStrongSecret();
+        String passB = TestSecurityFixtures.randomStrongSecret();
+        String passC = TestSecurityFixtures.randomStrongSecret();
+        String wrongGhost = TestSecurityFixtures.randomWrongSecret();
+        String wrongUserB = TestSecurityFixtures.randomWrongSecret();
+        String wrongAttemptA12 = TestSecurityFixtures.randomWrongSecret();
+        String wrongAttemptA3 = TestSecurityFixtures.randomWrongSecret();
+        String wrongAgain1 = TestSecurityFixtures.randomWrongSecret();
+        String wrongAgain2 = TestSecurityFixtures.randomWrongSecret();
+        String wrongAfterReset = TestSecurityFixtures.randomWrongSecret();
+
+        String ipGhost = TestSecurityFixtures.testIp(10, 10, 1, 1);
+        String ipInactive = TestSecurityFixtures.testIp(10, 10, 1, 2);
+        String ipUserB = TestSecurityFixtures.testIp(10, 10, 1, 3);
+        String ipLockAttempt = TestSecurityFixtures.testIp(10, 10, 2, 1);
+        String ipWhileLocked = TestSecurityFixtures.testIp(10, 10, 2, 2);
+        String ipPostUnlock = TestSecurityFixtures.testIp(10, 10, 3, 1);
+
         User userA = new User();
         userA.setId(10L);
         userA.setUsername("operator_a");
         userA.setRealName("操作员A");
         userA.setRole("OPERATOR");
         userA.setStatus("ACTIVE");
-        userA.setPasswordHash(passwordEncoder.encode("CorrectPass#123"));
+        userA.setPasswordHash(passwordEncoder.encode(passA));
         userA.setFailedLoginAttempts(0);
 
         User userB = new User();
@@ -386,7 +410,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         userB.setRealName("操作员B");
         userB.setRole("OPERATOR");
         userB.setStatus("ACTIVE");
-        userB.setPasswordHash(passwordEncoder.encode("CorrectPassB#123"));
+        userB.setPasswordHash(passwordEncoder.encode(passB));
         userB.setFailedLoginAttempts(0);
 
         User inactiveUser = new User();
@@ -394,7 +418,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         inactiveUser.setUsername("inactive_op");
         inactiveUser.setRole("OPERATOR");
         inactiveUser.setStatus("INACTIVE");
-        inactiveUser.setPasswordHash(passwordEncoder.encode("CorrectPassC#123"));
+        inactiveUser.setPasswordHash(passwordEncoder.encode(passC));
         inactiveUser.setFailedLoginAttempts(0);
 
         User sysAdmin = new User();
@@ -410,15 +434,15 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
 
         // --- TC-002.S1: 不存在账号、停用账号、账号B错密均返回统一提示“账号或密码错误”，不建会话，不污染账号A计数 ---
         BusinessException exGhost = assertThrows(BusinessException.class,
-                () -> authService.login(loginReq("ghost_user", "AnyPass#1"), "10.10.1.1"));
+                () -> authService.login(loginReq("ghost_user", wrongGhost), ipGhost));
         assertEquals("账号或密码错误", exGhost.getMessage());
 
         BusinessException exInactive = assertThrows(BusinessException.class,
-                () -> authService.login(loginReq("inactive_op", "CorrectPassC#123"), "10.10.1.2"));
+                () -> authService.login(loginReq("inactive_op", passC), ipInactive));
         assertEquals("账号或密码错误", exInactive.getMessage());
 
         BusinessException exUserB = assertThrows(BusinessException.class,
-                () -> authService.login(loginReq("operator_b", "WrongPassB#1"), "10.10.1.3"));
+                () -> authService.login(loginReq("operator_b", wrongUserB), ipUserB));
         assertEquals("账号或密码错误", exUserB.getMessage());
 
         verify(sessionService, never()).createSession(anyLong());
@@ -430,7 +454,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         // --- TC-002.S2: 账号A第1、2次错密不锁定；第3次错密立即锁定并写独立 ACCOUNT_LOCKED 审计；锁定后输入正确密码仍失败 ---
         for (int attempt = 1; attempt <= 2; attempt++) {
             BusinessException ex = assertThrows(BusinessException.class,
-                    () -> authService.login(loginReq("operator_a", "WrongPass#" + UUID_SUFFIX), "10.10.2.1"));
+                    () -> authService.login(loginReq("operator_a", wrongAttemptA12), ipLockAttempt));
             assertEquals("账号或密码错误", ex.getMessage());
             assertEquals("ACTIVE", userA.getStatus(), "第" + attempt + "次失败不应提前锁定");
             assertEquals(attempt, userA.getFailedLoginAttempts());
@@ -439,7 +463,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
 
         // 第3次错密触发锁定
         BusinessException exLock = assertThrows(BusinessException.class,
-                () -> authService.login(loginReq("operator_a", "WrongPass#3"), "10.10.2.1"));
+                () -> authService.login(loginReq("operator_a", wrongAttemptA3), ipLockAttempt));
         assertEquals("账号或密码错误", exLock.getMessage());
         assertEquals("LOCKED", userA.getStatus());
         assertEquals(3, userA.getFailedLoginAttempts());
@@ -451,7 +475,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
                 .orElseThrow(() -> new AssertionError("必须写入独立 ACCOUNT_LOCKED 审计日志"));
         assertEquals("operator_a", lockLog.getUsername());
         assertEquals("operator_a", lockLog.getOperationTarget());
-        assertEquals("10.10.2.1", lockLog.getSourceIp());
+        assertEquals(ipLockAttempt, lockLog.getSourceIp());
         JsonNode lockDetail = MAPPER.readTree(lockLog.getDetail());
         assertEquals("LOCK", lockDetail.get("action").asText());
         assertEquals(3, lockDetail.get("failedAttempts").asInt());
@@ -460,7 +484,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
 
         // 锁定状态下即使输入正确密码仍被拒绝且不建会话
         BusinessException exWhileLocked = assertThrows(BusinessException.class,
-                () -> authService.login(loginReq("operator_a", "CorrectPass#123"), "10.10.2.2"));
+                () -> authService.login(loginReq("operator_a", passA), ipWhileLocked));
         assertEquals("账号或密码错误", exWhileLocked.getMessage());
         verify(sessionService, never()).createSession(anyLong());
 
@@ -485,29 +509,30 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         assertEquals(0, unlockDetail.get("after").get("failedLoginAttempts").asInt());
 
         // 连续2次错密 -> 1次正确密码登录成功（计数清零） -> 再1次错密不触发锁定
-        assertThrows(BusinessException.class, () -> authService.login(loginReq("operator_a", "WrongAgain#1"), "10.10.3.1"));
-        assertThrows(BusinessException.class, () -> authService.login(loginReq("operator_a", "WrongAgain#2"), "10.10.3.1"));
+        assertThrows(BusinessException.class, () -> authService.login(loginReq("operator_a", wrongAgain1), ipPostUnlock));
+        assertThrows(BusinessException.class, () -> authService.login(loginReq("operator_a", wrongAgain2), ipPostUnlock));
         assertEquals(2, userA.getFailedLoginAttempts());
 
-        LoginResponse loginOk = authService.login(loginReq("operator_a", "CorrectPass#123"), "10.10.3.1");
+        LoginResponse loginOk = authService.login(loginReq("operator_a", passA), ipPostUnlock);
         assertNotNull(loginOk.getToken());
         assertEquals(0, userA.getFailedLoginAttempts(), "登录成功后失败计数必须归零");
 
-        assertThrows(BusinessException.class, () -> authService.login(loginReq("operator_a", "WrongAfterReset#1"), "10.10.3.1"));
+        assertThrows(BusinessException.class, () -> authService.login(loginReq("operator_a", wrongAfterReset), ipPostUnlock));
         assertEquals("ACTIVE", userA.getStatus(), "清零后第1次错密不得触发锁定");
         assertEquals(1, userA.getFailedLoginAttempts());
 
         // 校验全部审计日志不含任何密码明文或哈希
+        List<String> forbiddenSecrets = List.of(
+                passA, passB, passC, wrongGhost, wrongUserB,
+                wrongAttemptA12, wrongAttemptA3, wrongAgain1, wrongAgain2, wrongAfterReset,
+                userA.getPasswordHash());
         for (OperationLog log : persistedLogs) {
             String raw = log.getUsername() + "|" + log.getOperationTarget() + "|" + log.getDetail();
-            assertFalse(raw.contains("CorrectPass"));
-            assertFalse(raw.contains("WrongPass"));
-            assertFalse(raw.contains("WrongAgain"));
-            assertFalse(raw.contains(userA.getPasswordHash()));
+            for (String secret : forbiddenSecrets) {
+                assertFalse(raw.contains(secret));
+            }
         }
     }
-
-    private static final String UUID_SUFFIX = "secret";
 
     @Test
     @DisplayName("SRS_NF016.R01: 任务关键业务生命周期（创建、调度、接管、终止）100% 写入审计日志与过程事件")

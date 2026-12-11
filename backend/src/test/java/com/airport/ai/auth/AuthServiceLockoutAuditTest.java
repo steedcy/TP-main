@@ -5,6 +5,7 @@ import com.airport.ai.common.BusinessException;
 import com.airport.ai.common.ErrorCode;
 import com.airport.ai.event.OperationLog;
 import com.airport.ai.event.OperationLogMapper;
+import com.airport.ai.testsupport.TestSecurityFixtures;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -24,10 +25,10 @@ class AuthServiceLockoutAuditTest {
     private final AuthService service = new AuthService(userMapper, encoder, mock(SessionService.class),
             new OperationLogService(logMapper), 3);
 
-    private LoginRequest request() {
+    private LoginRequest request(String credential) {
         LoginRequest r = new LoginRequest();
         r.setUsername("alice");
-        r.setPassword("wrong-password-secret");
+        r.setPassword(credential);
         return r;
     }
 
@@ -48,7 +49,9 @@ class AuthServiceLockoutAuditTest {
         when(userMapper.findByUsername("alice")).thenReturn(Optional.of(u));
         when(encoder.matches(any(), any())).thenReturn(false);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.login(request(), "192.0.2.9"));
+        String wrongSecret = TestSecurityFixtures.randomWrongSecret();
+        String clientIp = TestSecurityFixtures.testIp(192, 0, 2, 9);
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.login(request(wrongSecret), clientIp));
         assertEquals(ErrorCode.ACCOUNT_JUST_LOCKED, ex.getErrorCode());
         assertEquals("LOCKED", u.getStatus());
 
@@ -60,8 +63,8 @@ class AuthServiceLockoutAuditTest {
         assertEquals("FAILED", failed.getOperationResult());
         assertEquals("ACCOUNT_LOCKED", locked.getOperationType());
         assertEquals("alice", locked.getOperationTarget());
-        assertEquals("192.0.2.9", locked.getSourceIp());
-        assertFalse(String.valueOf(locked.getDetail()).contains("wrong-password-secret"));
+        assertEquals(clientIp, locked.getSourceIp());
+        assertFalse(String.valueOf(locked.getDetail()).contains(wrongSecret));
     }
 
     @Test
@@ -70,7 +73,9 @@ class AuthServiceLockoutAuditTest {
         when(userMapper.findByUsername("alice")).thenReturn(Optional.of(u));
         when(encoder.matches(any(), any())).thenReturn(false);
 
-        assertThrows(BusinessException.class, () -> service.login(request(), "192.0.2.9"));
+        String wrongSecret = TestSecurityFixtures.randomWrongSecret();
+        String clientIp = TestSecurityFixtures.testIp(192, 0, 2, 9);
+        assertThrows(BusinessException.class, () -> service.login(request(wrongSecret), clientIp));
 
         ArgumentCaptor<OperationLog> logs = ArgumentCaptor.forClass(OperationLog.class);
         verify(logMapper, times(1)).insert(logs.capture());

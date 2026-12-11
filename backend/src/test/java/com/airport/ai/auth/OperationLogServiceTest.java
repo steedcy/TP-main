@@ -2,6 +2,7 @@ package com.airport.ai.auth;
 
 import com.airport.ai.event.OperationLog;
 import com.airport.ai.event.OperationLogMapper;
+import com.airport.ai.testsupport.TestSecurityFixtures;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -18,8 +19,9 @@ class OperationLogServiceTest {
     @Test void loginAndUnlockRecordActorRoleAndRequestIp() {
         OperationLogMapper mapper = mock(OperationLogMapper.class);
         OperationLogService service = new OperationLogService(mapper);
+        String clientIp = TestSecurityFixtures.testIp(192, 0, 2, 15);
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setRemoteAddr("192.0.2.15");
+        request.setRemoteAddr(clientIp);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         User admin = new User();
         admin.setId(3L);
@@ -35,7 +37,7 @@ class OperationLogServiceTest {
             assertEquals(3L, log.getUserId());
             assertEquals("system-admin", log.getUsername());
             assertEquals("SYSTEM_ADMIN", log.getRole());
-            assertEquals("192.0.2.15", log.getSourceIp());
+            assertEquals(clientIp, log.getSourceIp());
         }
         assertEquals("locked-user", captured.getAllValues().get(1).getOperationTarget());
     }
