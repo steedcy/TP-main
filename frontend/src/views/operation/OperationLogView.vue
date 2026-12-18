@@ -87,7 +87,7 @@ import { formatDateTime } from '../../utils/dateTime'
 const list = ref([])
 const filters = reactive({ username: '', operationType: undefined, operationResult: undefined })
 // 对应5.7.2界面元素"时间范围"默认值：近7日
-const timeRange = ref([dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')])
+const timeRange = ref([dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')])
 const pagination = reactive({ current: 1, pageSize: 20, total: 0, showSizeChanger: true })
 const detailVisible = ref(false)
 const detailRecord = ref(null)
@@ -231,7 +231,7 @@ function handleReset() {
   filters.username = ''
   filters.operationType = undefined
   filters.operationResult = undefined
-  timeRange.value = [dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')]
+  timeRange.value = [dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')]
   pagination.current = 1
   fetchList()
 }

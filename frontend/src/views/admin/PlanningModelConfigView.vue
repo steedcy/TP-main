@@ -508,7 +508,7 @@ async function handleSave() {
 
 const logsLoading = ref(false)
 const callLogs = ref([])
-const logTimeRange = ref([dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')])
+const logTimeRange = ref([dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')])
 const logFilters = reactive({
   taskCode: '',
   callType: undefined,
@@ -613,7 +613,7 @@ function handleResetLogs() {
   logFilters.provider = undefined
   logFilters.modelName = ''
   logFilters.status = undefined
-  logTimeRange.value = [dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')]
+  logTimeRange.value = [dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')]
   logPagination.current = 1
   fetchCallLogs()
 }

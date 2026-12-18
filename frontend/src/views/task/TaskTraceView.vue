@@ -130,7 +130,7 @@ async function fetchTaskDefinitions() {
   taskDefinitions.value = resp.data
 }
 // 对应5.7.1界面元素"时间范围"默认值：近7日
-const timeRange = ref([dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')])
+const timeRange = ref([dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')])
 const taskList = ref([])
 const selectedTaskId = ref(null)
 const selectedTask = ref(null)
@@ -257,7 +257,7 @@ function handleReset() {
   filters.taskCode = ''
   filters.taskFamily = undefined
   filters.status = undefined
-  timeRange.value = [dayjs().subtract(7, 'day').startOf('day'), dayjs().endOf('day')]
+  timeRange.value = [dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')]
   fetchList()
 }
 

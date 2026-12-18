@@ -7,9 +7,9 @@ export function todayRange(now = new Date()) {
   return [start, end]
 }
 
-// 默认过去 N 天时间范围：从 N 天前 00:00:00 到今天 23:59:59。
+// 默认近 N 日时间范围（含当天共 N 个自然日）：从 N-1 天前 00:00:00 到今天 23:59:59。
 export function recentDaysRange(days = 7, now = new Date()) {
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, 0, 0, 0)
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - Math.max(0, days - 1), 0, 0, 0)
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
   return [start, end]
 }
