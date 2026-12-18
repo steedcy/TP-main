@@ -89,17 +89,24 @@
           <a-tag>{{ record.workStatus === 'BUSY' ? '执行中' : '空闲' }}</a-tag>
         </template>
         <template v-else-if="column.key === 'scenario'">
-          <a-select
-            :value="record.scenarioResult || 'SUCCESS'"
-            style="width: 150px"
-            :options="scenarioOptions(record.simulatedDeviceType)"
-            @change="value => changeScenario(record, value)"
-          />
+          <a-tooltip :title="canControlSimulator ? '' : CONTROL_ROLE_TIP">
+            <a-select
+              :value="record.scenarioResult || 'SUCCESS'"
+              style="width: 150px"
+              :disabled="!canControlSimulator"
+              :options="scenarioOptions(record.simulatedDeviceType)"
+              @change="value => changeScenario(record, value)"
+            />
+          </a-tooltip>
         </template>
         <template v-else-if="column.key === 'actions'">
           <a-space>
-            <a-button size="small" :disabled="!record.agentCode || record.onlineStatus === 'ONLINE'" @click="changeOnline(record, 'ONLINE')">启动仿真体</a-button>
-            <a-button size="small" danger :disabled="!record.agentCode || record.onlineStatus !== 'ONLINE'" @click="changeOnline(record, 'OFFLINE')">停止仿真体</a-button>
+            <a-tooltip :title="canControlSimulator ? '' : CONTROL_ROLE_TIP">
+              <a-button size="small" :disabled="!canControlSimulator || !record.agentCode || record.onlineStatus === 'ONLINE'" @click="changeOnline(record, 'ONLINE')">启动仿真体</a-button>
+            </a-tooltip>
+            <a-tooltip :title="canControlSimulator ? '' : CONTROL_ROLE_TIP">
+              <a-button size="small" danger :disabled="!canControlSimulator || !record.agentCode || record.onlineStatus !== 'ONLINE'" @click="changeOnline(record, 'OFFLINE')">停止仿真体</a-button>
+            </a-tooltip>
             <a-button size="small" @click="showRecords(record)">事件 / 命令</a-button>
           </a-space>
         </template>
@@ -123,7 +130,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   listSimulators, setSimulatorOnline, setSimulatorScenario,
@@ -131,7 +138,12 @@ import {
 } from '../../api/simulator'
 import { submitTask, submitMeasurementEvent } from '../../api/task'
 import { capabilityLabel } from '../../constants/capability'
+import { useAuthStore } from '../../store/auth'
 import { formatDateTime } from '../../utils/dateTime'
+
+const authStore = useAuthStore()
+const canControlSimulator = computed(() => authStore.role === 'CONFIG_ADMIN')
+const CONTROL_ROLE_TIP = '仅配置管理员可启停仿真体及切换故障场景'
 
 const measurementForm = ref({
   baggageLocation: 'MEASURE_WEST',
@@ -206,7 +218,15 @@ const selected = ref(null)
 const events = ref([])
 const commands = ref([])
 const submitting = ref('')
-let refreshTimer
+let refreshTimer = null
+let unmounted = false
+
+function stopRefreshPoll() {
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+}
 
 const typeLabels = {
   SMART_DISPLAY: '智慧航显',
@@ -279,9 +299,17 @@ function scenarioOptions(type) {
 }
 
 async function load() {
+  if (unmounted || loading.value) return
   loading.value = true
-  try { simulators.value = (await listSimulators()).data || [] }
-  finally { loading.value = false }
+  try {
+    const res = await listSimulators()
+    if (!unmounted) simulators.value = res.data || []
+  } catch (err) {
+    const status = err?.response?.status
+    if (status === 401 || status === 403) stopRefreshPoll()
+  } finally {
+    if (!unmounted) loading.value = false
+  }
 }
 
 function hasOnlineTypes(requiredTypes) {
@@ -314,13 +342,17 @@ async function submitDemo(demo) {
 }
 
 async function changeOnline(record, value) {
+  if (!canControlSimulator.value) return
   await setSimulatorOnline(record.deviceCode, value)
+  if (unmounted) return
   message.success(value === 'ONLINE' ? '仿真体已启动' : '仿真体已停止')
   await load()
 }
 
 async function changeScenario(record, value) {
+  if (!canControlSimulator.value) return
   await setSimulatorScenario(record.deviceCode, value)
+  if (unmounted) return
   message.success(`仿真场景已设为${scenarioLabels[value]}`)
   await load()
 }
@@ -338,10 +370,17 @@ async function showRecords(record) {
 function formatTime(value) { return value ? new Date(value).toLocaleString() : '—' }
 
 onMounted(() => {
+  unmounted = false
+  stopRefreshPoll()
   load()
-  refreshTimer = setInterval(load, 5000)
+  refreshTimer = setInterval(() => {
+    if (!unmounted) load()
+  }, 5000)
 })
-onUnmounted(() => clearInterval(refreshTimer))
+onUnmounted(() => {
+  unmounted = true
+  stopRefreshPoll()
+})
 </script>
 
 <style scoped>

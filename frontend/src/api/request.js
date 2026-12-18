@@ -33,8 +33,8 @@ request.interceptors.response.use(
         router.push('/login')
       }
     } else if (status === 403 && !error.config?.silent) {
-      // 越权访问统一提示，后端已同步写入操作记录（对应5.1.1业务规则5）
-      message.error('无权限访问，该操作需要更高权限角色')
+      // 越权访问统一提示，后端已同步写入操作记录（对应5.1.1业务规则5）；使用固定 key 去重防刷屏
+      message.error({ content: '无权限访问，该操作需要更高权限角色', key: 'auth-forbidden' })
     } else if (!error.config?.silent) {
       message.error(error.response?.data?.message || '请求失败，请稍后重试')
     }

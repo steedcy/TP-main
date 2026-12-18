@@ -272,6 +272,7 @@ async function fetchList() {
     deviceTypeCode: filters.deviceTypeCode, onlineStatus: filters.onlineStatus, keyword: filters.keyword,
     page: pagination.current, size: pagination.pageSize
   })
+  if (unmounted) return
   list.value = resp.data.content
   pagination.total = resp.data.totalElements
 }
@@ -452,13 +453,46 @@ function onSimulatorChange() {
   form.simulatedDeviceType = undefined
 }
 
+let unmounted = false
+let listPolling = false
+function stopRefreshPoll() {
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+}
+
 onMounted(async () => {
-  fetchList()
-  refreshTimer = setInterval(() => {
-    if (list.value.some(isOnboarding)) fetchList().catch(() => {})
+  unmounted = false
+  stopRefreshPoll()
+  fetchList().catch((err) => {
+    const status = err?.response?.status
+    if (status === 401 || status === 403) stopRefreshPoll()
+  })
+  refreshTimer = setInterval(async () => {
+    if (unmounted || listPolling || !list.value.some(isOnboarding)) return
+    listPolling = true
+    try {
+      await fetchList()
+    } catch (err) {
+      const status = err?.response?.status
+      if (status === 401 || status === 403) stopRefreshPoll()
+    } finally {
+      listPolling = false
+    }
   }, 2000)
-  presetAreas.value = (await listPresetAreas()).data || []
+  try {
+    const res = await listPresetAreas()
+    if (!unmounted) presetAreas.value = res.data || []
+  } catch (err) {
+    const status = err?.response?.status
+    if (status === 401 || status === 403) stopRefreshPoll()
+  }
 })
 
-onUnmounted(() => { clearInterval(refreshTimer); clearToken() })
+onUnmounted(() => {
+  unmounted = true
+  stopRefreshPoll()
+  clearToken()
+})
 </script>

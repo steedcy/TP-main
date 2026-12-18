@@ -340,10 +340,11 @@ function markerTitle(device) {
 }
 
 async function loadSnapshot() {
-  if (loading.value) return
+  if (unmounted || loading.value) return
   loading.value = true
   try {
     const response = await request.get('/situation/snapshot', { silent: true, timeout: 10000 })
+    if (unmounted) return
     devices.value = response.data?.agents || []
     if (selectedDevice.value) {
       selectedDevice.value = devices.value.find(device => device.deviceCode === selectedDevice.value.deviceCode) || null
@@ -352,10 +353,14 @@ async function loadSnapshot() {
     refreshInterval.value = Number(response.data?.refreshIntervalSeconds) || 5
     snapshotError.value = ''
   } catch (error) {
-    snapshotError.value = error.response?.status === 401 ? '登录已过期，请重新登录'
-      : `态势刷新失败（${new Date().toLocaleString()}），正在自动重试`
+    if (unmounted) return
+    const status = error.response?.status
+    if (status === 401 || status === 403) stopSnapshotPoll()
+    snapshotError.value = status === 401 ? '登录已过期，请重新登录'
+      : status === 403 ? '无权限访问，该操作需要更高权限角色'
+        : `态势刷新失败（${new Date().toLocaleString()}），正在自动重试`
   } finally {
-    loading.value = false
+    if (!unmounted) loading.value = false
   }
 }
 
@@ -454,7 +459,17 @@ function handlePointerLeave() {
 
 let initialCentered = false
 
+let unmounted = false
+function stopSnapshotPoll() {
+  if (timer) {
+    window.clearInterval(timer)
+    timer = null
+  }
+}
+
 onMounted(() => {
+  unmounted = false
+  stopSnapshotPoll()
   initialCentered = centerAt(DEFAULT_CENTER_X, DEFAULT_CENTER_Y, 1)
   resizeObserver = new ResizeObserver(() => {
     updateViewport()
@@ -464,11 +479,14 @@ onMounted(() => {
   })
   if (viewportRef.value) resizeObserver.observe(viewportRef.value)
   loadSnapshot()
-  timer = window.setInterval(loadSnapshot, refreshInterval.value * 1000)
+  timer = window.setInterval(() => {
+    if (!unmounted) loadSnapshot()
+  }, refreshInterval.value * 1000)
 })
 
 onUnmounted(() => {
-  window.clearInterval(timer)
+  unmounted = true
+  stopSnapshotPoll()
   resizeObserver?.disconnect()
 })
 </script>

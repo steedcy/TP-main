@@ -1368,11 +1368,12 @@ async function loadMapLayoutData() {
 
 async function loadSnapshot() {
   const res = await request.get('/situation/snapshot')
+  if (unmounted) return
   devices.value = res.data?.agents || res.data?.devices || []
 }
 
 async function loadTaskDetails(taskId) {
-  if (!taskId) return
+  if (!taskId || unmounted) return
   const [tRes, pRes, cRes, sRes, cmdRes] = await Promise.all([
     getTask(taskId),
     getPlanVersions(taskId),
@@ -1380,6 +1381,7 @@ async function loadTaskDetails(taskId) {
     getStepAssignments(taskId),
     getTaskBoardCommands(taskId).catch(() => ({ data: [] }))
   ])
+  if (unmounted) return
   currentTask.value = tRes.data
   planVersions.value = pRes.data || []
   contextSnapshots.value = cRes.data || []
@@ -1388,9 +1390,11 @@ async function loadTaskDetails(taskId) {
 }
 
 async function refreshAll() {
+  if (unmounted) return
   loading.value = true
   try {
     const [listRes] = await Promise.all([listTasks({ page: 1, size: 30 }), loadSnapshot(), loadMapLayoutData()])
+    if (unmounted) return
     taskList.value = listRes.data?.content || []
     if (!selectedTaskId.value) {
       const qId = Number(route.query.taskId)
@@ -1398,7 +1402,7 @@ async function refreshAll() {
     }
     if (selectedTaskId.value) await loadTaskDetails(selectedTaskId.value)
   } finally {
-    loading.value = false
+    if (!unmounted) loading.value = false
   }
 }
 
@@ -1746,23 +1750,57 @@ watch(mode, (val) => {
   }
 })
 
-onMounted(async () => {
-  await refreshAll()
-  const scheduleLivePoll = () => {
-    const delay = (mode.value === 'live' && isRunning(currentTask.value?.status)) ? 350 : 2000
-    liveTimer = setTimeout(async () => {
-      liveNow.value = Date.now()
-      if (mode.value === 'live' && selectedTaskId.value) {
-        await Promise.all([loadSnapshot(), loadTaskDetails(selectedTaskId.value)]).catch(() => {})
-      }
-      scheduleLivePoll()
-    }, delay)
+let unmounted = false
+
+function isAuthRejected(err) {
+  const status = err?.response?.status
+  return status === 401 || status === 403
+}
+
+function stopLivePoll() {
+  if (liveTimer) {
+    clearTimeout(liveTimer)
+    liveTimer = null
   }
+}
+
+function scheduleLivePoll() {
+  if (unmounted) return
+  stopLivePoll()
+  const delay = (mode.value === 'live' && isRunning(currentTask.value?.status)) ? 350 : 2000
+  liveTimer = setTimeout(async () => {
+    liveTimer = null
+    if (unmounted) return
+    liveNow.value = Date.now()
+    if (mode.value === 'live' && selectedTaskId.value) {
+      try {
+        await Promise.all([loadSnapshot(), loadTaskDetails(selectedTaskId.value)])
+      } catch (err) {
+        if (isAuthRejected(err)) {
+          stopLivePoll()
+          return
+        }
+      }
+      if (unmounted) return
+    }
+    scheduleLivePoll()
+  }, delay)
+}
+
+onMounted(async () => {
+  unmounted = false
+  try {
+    await refreshAll()
+  } catch (err) {
+    if (isAuthRejected(err)) return
+  }
+  if (unmounted) return
   scheduleLivePoll()
 })
 
 onBeforeUnmount(() => {
-  clearTimeout(liveTimer)
+  unmounted = true
+  stopLivePoll()
   stopPlaybackLoop()
 })
 </script>

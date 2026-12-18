@@ -91,28 +91,52 @@ const taskStatusList = [
 
 function display(value) { return value == null ? '--' : value }
 async function fetchOverview() {
+  if (unmounted || loading.value) return
   loading.value = true
   loadFailed.value = false
   try {
     const resp = await request.get('/dashboard/overview', { params: { period: period.value }, silent: true })
+    if (unmounted) return
     Object.assign(metrics, resp.data.metrics)
     latestExceptions.value = resp.data.latestExceptions || []
     failedMetrics.value = resp.data.failedMetrics || []
     lastRefreshedAt.value = new Date().toLocaleTimeString('zh-CN')
-  } catch {
+  } catch (err) {
+    if (unmounted) return
+    const status = err?.response?.status
+    if (status === 401 || status === 403) stopRefreshPoll()
     loadFailed.value = true
     for (const key of ['agentTotal', 'agentOnline', 'taskInProgress', 'unhandledExceptions', 'pendingManual', 'replanningCount']) metrics[key] = null
     metrics.statusCounts = Object.fromEntries(taskStatusList.map(s => [s.key, null]))
     latestExceptions.value = []
     failedMetrics.value = []
-  } finally { loading.value = false }
+  } finally {
+    if (!unmounted) loading.value = false
+  }
 }
 // 在线代理数=启用且在线，跳转带同样的筛选条件，使卡片数与列表总数一致（DEF-S3-074）
 function goAgents(onlineStatus, agentStatus) { router.push({ path: '/device-agents', query: { ...(onlineStatus ? { onlineStatus } : {}), ...(agentStatus ? { agentStatus } : {}) } }) }
 function goTasks(status) { router.push({ path: '/tasks', query: status ? { status } : {} }) }
 function goExceptions() { router.push({ path: '/task-exceptions', query: { scope: 'active' } }) }
 
+let unmounted = false
 let refreshTimer = null
-onMounted(() => { fetchOverview(); refreshTimer = setInterval(fetchOverview, 30000) })
-onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
+function stopRefreshPoll() {
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+}
+onMounted(() => {
+  unmounted = false
+  stopRefreshPoll()
+  fetchOverview()
+  refreshTimer = setInterval(() => {
+    if (!unmounted) fetchOverview()
+  }, 30000)
+})
+onUnmounted(() => {
+  unmounted = true
+  stopRefreshPoll()
+})
 </script>

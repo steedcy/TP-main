@@ -904,17 +904,26 @@ function flightAssignmentSummary(assignment) {
 
 // 详情不存在（404，如已归档或编号错误）时提示并回到任务列表，不停留在空白的缺失记录页（DEF-S3-007）。
 // 只处理404；403等其它错误仍走全局拦截器，不在这里吞掉。
+let unmounted = false
+let polling = false
 let leaving = false
+function stopPoll() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
 function leaveIfMissing(error) {
   if (error?.response?.status !== 404 || leaving) return false
   leaving = true
-  if (pollTimer) clearInterval(pollTimer)
+  stopPoll()
   message.warning(`任务#${taskId}不存在或已归档，已返回上一级`)
   navigationStore.goBack(router, '/tasks', { replace: true })
   return true
 }
 
 async function fetchAll() {
+  if (unmounted) return
   let taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp, modelCallsResp
   try {
     [taskResp, eventsResp, planResp, snapResp, stepResp, sitResp, mapResp, defResp, modelCallsResp] = await Promise.all([
@@ -925,16 +934,19 @@ async function fetchAll() {
       getTaskModelCalls(taskId).catch(() => ({ data: [] }))
     ])
   } catch (e) {
+    const status = e?.response?.status
+    if (status === 401 || status === 403) stopPoll()
+    if (unmounted) return
     if (leaveIfMissing(e)) return
     // getTask 为让404由本页处理而设为静默，其它错误（403、500、网络）要在这里补回提示，不能被一并吞掉。
     // 403 沿用全局口径的提示文案；其余用后端返回的消息。
-    const status = e?.response?.status
     if (e?.config?.silent) {
-      if (status === 403) message.error('无权限访问，该操作需要更高权限角色')
+      if (status === 403) message.error({ content: '无权限访问，该操作需要更高权限角色', key: 'auth-forbidden' })
       else if (status !== 401) message.error(e?.response?.data?.message || '请求失败，请稍后重试')
     }
     throw e
   }
+  if (unmounted) return
   const map = {}
   for (const a of (sitResp?.data?.agents || sitResp?.data?.devices || [])) {
     if (a.agentId && a.deviceName) map[a.agentId] = a.deviceName
@@ -1151,14 +1163,25 @@ async function handleTerminate() {
 
 /** 对应5.5.5业务规则9：执行中任务详情刷新周期不超过15秒 */
 onMounted(() => {
-  fetchAll()
-  pollTimer = setInterval(() => {
+  unmounted = false
+  stopPoll()
+  fetchAll().catch(() => {})
+  pollTimer = setInterval(async () => {
+    if (unmounted || polling) return
     if (task.value && TERMINABLE_STATUSES.includes(task.value.status)) {
-      fetchAll()
+      polling = true
+      try {
+        await fetchAll()
+      } catch {
+        // 错误提示已在 fetchAll 或拦截器处理，401/403 已在 fetchAll 中停止轮询
+      } finally {
+        polling = false
+      }
     }
   }, 10000)
 })
 onUnmounted(() => {
-  if (pollTimer) clearInterval(pollTimer)
+  unmounted = true
+  stopPoll()
 })
 </script>

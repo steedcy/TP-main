@@ -457,40 +457,67 @@ async function handleStartDryRun() {
       inputParams: dryRunForm.inputParams,
       simulatedDevices
     })
+    if (unmounted) return
     dryRunResult.value = resp.data
     if (resp.data.result === 'RUNNING') scheduleDryRunPoll()
     else if (resp.data.result === 'SUCCESS') message.success('试运行成功')
     else message.error('试运行未通过')
     fetchList()
   } finally {
-    dryRunLoading.value = false
+    if (!unmounted) dryRunLoading.value = false
   }
 }
 
-let dryRunTimer
-function stopDryRunPoll() { clearTimeout(dryRunTimer) }
+let unmounted = false
+let dryRunTimer = null
+let dryRunPollToken = 0
+function stopDryRunPoll() {
+  dryRunPollToken += 1
+  if (dryRunTimer) {
+    clearTimeout(dryRunTimer)
+    dryRunTimer = null
+  }
+}
 function scheduleDryRunPoll() {
+  if (unmounted) return
   stopDryRunPoll()
+  const token = dryRunPollToken
   dryRunTimer = setTimeout(async () => {
-    if (!dryRunVisible.value || !dryRunResult.value) return
+    dryRunTimer = null
+    if (unmounted || token !== dryRunPollToken || !dryRunVisible.value || !dryRunResult.value) return
     try {
-      dryRunResult.value = (await getBaselineDryRun(dryRunTarget.value.id, dryRunResult.value.taskId)).data
+      const resp = await getBaselineDryRun(dryRunTarget.value.id, dryRunResult.value.taskId)
+      if (unmounted || token !== dryRunPollToken || !dryRunVisible.value) return
+      dryRunResult.value = resp.data
       if (dryRunResult.value.result === 'RUNNING') scheduleDryRunPoll()
       else fetchList()
-    } catch { message.error('无法获取试运行进度，请查看任务事件'); stopDryRunPoll() }
+    } catch (err) {
+      stopDryRunPoll()
+      if (unmounted || token !== dryRunPollToken) return
+      const status = err?.response?.status
+      if (status !== 401 && status !== 403) message.error('无法获取试运行进度，请查看任务事件')
+    }
   }, 1000)
 }
 async function handleCancelDryRun() {
   stopDryRunPoll()
-  dryRunResult.value = (await cancelBaselineDryRun(dryRunTarget.value.id, dryRunResult.value.taskId)).data
+  const resp = await cancelBaselineDryRun(dryRunTarget.value.id, dryRunResult.value.taskId)
+  if (unmounted) return
+  dryRunResult.value = resp.data
   fetchList()
 }
 watch(dryRunVisible, value => { if (!value) stopDryRunPoll() })
-onUnmounted(stopDryRunPoll)
+onUnmounted(() => {
+  unmounted = true
+  stopDryRunPoll()
+})
 
 onMounted(async () => {
+  unmounted = false
   await fetchList()
+  if (unmounted) return
   await fetchTaskDefinitions()
+  if (unmounted) return
   const qId = route.query.templateId || route.query.id
   if (qId) {
     openView(Number(qId))
