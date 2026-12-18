@@ -24,9 +24,14 @@
           <a-button @click="fitAll">查看全图</a-button>
           <span class="zoom-label">{{ Math.round(zoom * 100) }}%</span>
         </a-space>
-        <a-checkbox-group v-model:value="selectedTypes" class="type-filter">
-          <a-checkbox v-for="type in DEVICE_TYPES" :key="type.value" :value="type.value">{{ type.label }}</a-checkbox>
-        </a-checkbox-group>
+        <div class="filter-group">
+          <a-checkbox-group v-model:value="selectedTypes" class="type-filter">
+            <a-checkbox v-for="type in BUSINESS_DEVICE_TYPES" :key="type.value" :value="type.value">{{ type.label }}</a-checkbox>
+          </a-checkbox-group>
+          <a-radio-group v-model:value="deviceFormFilter" size="small" button-style="solid" class="form-filter">
+            <a-radio-button v-for="opt in DEVICE_FORM_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</a-radio-button>
+          </a-radio-group>
+        </div>
         <span class="cursor-coordinate" aria-live="polite">
           鼠标坐标：<template v-if="cursorCoordinate">X {{ coordinate(cursorCoordinate.x) }}, Y {{ coordinate(cursorCoordinate.y) }}</template><template v-else>—</template>
         </span>
@@ -212,10 +217,23 @@ const DEFAULT_CENTER_Y = 280
 const viewportRef = ref(null)
 const viewportSize = ref({ width: 0, height: 0 })
 const devices = ref([])
-const selectedTypes = ref(DEVICE_TYPES.map(type => type.value))
+const BUSINESS_DEVICE_TYPES = DEVICE_TYPES.filter(type => type.value !== 'SIMULATOR')
+const DEVICE_FORM_OPTIONS = [
+  { value: 'ALL', label: '全部设备' },
+  { value: 'REAL', label: '仅真实设备' },
+  { value: 'SIMULATOR', label: '仅仿真体' }
+]
+const selectedTypes = ref(BUSINESS_DEVICE_TYPES.map(type => type.value))
+const deviceFormFilter = ref('ALL')
 const canViewTasks = computed(() => ['OPERATOR', 'SYSTEM_ADMIN'].includes(useAuthStore().role))
-const filteredDevices = computed(() => devices.value.filter(device => selectedTypes.value.includes(device.deviceTypeCode)
-  || (device.simulatedDeviceType && selectedTypes.value.includes(device.simulatedDeviceType))))
+const filteredDevices = computed(() => devices.value.filter((device) => {
+  const effectiveType = device.simulatedDeviceType || device.deviceTypeCode
+  if (!selectedTypes.value.includes(effectiveType)) return false
+  const isSimulator = Boolean(device.simulatedDeviceType) || device.deviceTypeCode === 'SIMULATOR'
+  if (deviceFormFilter.value === 'REAL') return !isSimulator
+  if (deviceFormFilter.value === 'SIMULATOR') return isSimulator
+  return true
+}))
 const positionedDevices = computed(() => filteredDevices.value.filter(device => markerPosition(device)))
 const unpositionedDevices = computed(() => filteredDevices.value.filter(device => !markerPosition(device)))
 const loading = ref(false)
@@ -497,6 +515,7 @@ onUnmounted(() => {
 .page-header h1 { margin: 0 0 4px; font-size: 22px; }
 .page-header p, .updated-at { margin: 0; color: #777; }
 .map-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+.filter-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .zoom-label { min-width: 54px; color: #555; text-align: right; }
 .cursor-coordinate { color: #1677ff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .map-legend { color: #555; font-size: 13px; }

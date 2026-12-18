@@ -119,10 +119,10 @@
     <a-modal v-model:open="recordsOpen" :title="`${selected?.deviceName || ''} · 最近记录`" width="900px" :footer="null">
       <a-tabs>
         <a-tab-pane key="events" tab="设备事件">
-          <a-table :columns="eventColumns" :data-source="events" row-key="id" size="small" :pagination="{ pageSize: 8 }" />
+          <a-table :columns="eventColumns" :data-source="events" row-key="id" size="small" :pagination="eventPagination" @change="handleEventTableChange" />
         </a-tab-pane>
         <a-tab-pane key="commands" tab="命令记录">
-          <a-table :columns="commandColumns" :data-source="commands" row-key="id" size="small" :pagination="{ pageSize: 8 }" />
+          <a-table :columns="commandColumns" :data-source="commands" row-key="id" size="small" :pagination="commandPagination" @change="handleCommandTableChange" />
         </a-tab-pane>
       </a-tabs>
     </a-modal>
@@ -130,7 +130,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   listSimulators, setSimulatorOnline, setSimulatorScenario,
@@ -217,6 +217,22 @@ const recordsOpen = ref(false)
 const selected = ref(null)
 const events = ref([])
 const commands = ref([])
+const eventPagination = reactive({
+  current: 1,
+  pageSize: 10,
+  showSizeChanger: true,
+  pageSizeOptions: ['8', '10', '20', '50'],
+  hideOnSinglePage: false,
+  showTotal: total => `共 ${total} 条`
+})
+const commandPagination = reactive({
+  current: 1,
+  pageSize: 10,
+  showSizeChanger: true,
+  pageSizeOptions: ['8', '10', '20', '50'],
+  hideOnSinglePage: false,
+  showTotal: total => `共 ${total} 条`
+})
 const submitting = ref('')
 let refreshTimer = null
 let unmounted = false
@@ -357,8 +373,28 @@ async function changeScenario(record, value) {
   await load()
 }
 
+function handleEventTableChange(pagination) {
+  if (pagination?.pageSize && pagination.pageSize !== eventPagination.pageSize) {
+    eventPagination.pageSize = pagination.pageSize
+    eventPagination.current = 1
+  } else if (pagination?.current) {
+    eventPagination.current = pagination.current
+  }
+}
+
+function handleCommandTableChange(pagination) {
+  if (pagination?.pageSize && pagination.pageSize !== commandPagination.pageSize) {
+    commandPagination.pageSize = pagination.pageSize
+    commandPagination.current = 1
+  } else if (pagination?.current) {
+    commandPagination.current = pagination.current
+  }
+}
+
 async function showRecords(record) {
   selected.value = record
+  eventPagination.current = 1
+  commandPagination.current = 1
   recordsOpen.value = true
   const [eventResult, commandResult] = await Promise.all([
     listSimulatorEvents(record.deviceCode), listSimulatorCommands(record.deviceCode)

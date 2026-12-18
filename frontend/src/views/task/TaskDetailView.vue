@@ -168,16 +168,19 @@
         <a-progress :percent="progress.percent" size="small" style="max-width: 360px"
                     :status="progress.failed ? 'exception' : (progress.percent === 100 ? 'success' : 'active')" />
       </div>
-      <a-table :dataSource="stepAssignments" :columns="stepAssignmentColumns" rowKey="id" size="small" :pagination="false">
+      <a-table :dataSource="stepAssignments" :columns="stepAssignmentColumns" rowKey="id" size="small" :pagination="false" :rowClassName="stepAssignmentRowClassName">
         <template #bodyCell="{ column, record }">
           <template v-if="column.dataIndex === 'stepSeq'">
-            <span :id="`step-${record.stepSeq}`" :style="highlightStep === record.stepSeq ? 'background:#fffbe6;padding:0 4px' : ''">{{ record.stepSeq }}</span>
+            <span :id="`step-${record.stepSeq}`" class="step-seq-cell" :class="{ 'step-seq-highlighted': isHighlightedStep(record) }">
+              <span>{{ record.stepSeq }}</span>
+              <a-tag v-if="isHighlightedStep(record)" color="red" style="margin-inline-end: 0">异常定位</a-tag>
+            </span>
           </template>
           <template v-else-if="column.dataIndex === 'deviceAgentCode'">
             <span>{{ resolveDeviceName(record.deviceAgentCode) || '未分配' }}</span>
           </template>
           <template v-else-if="column.dataIndex === 'stepStatus'">
-            <a-tag>{{ stepStatusLabel(record.stepStatus) }}</a-tag>
+            <a-tag :color="stepStatusColor(record.stepStatus)">{{ stepStatusLabel(record.stepStatus) }}</a-tag>
             <span v-if="record.reasonCode === 'MEASUREMENT_EVENT_REUSED'">采用已登记的测量事件</span>
           </template>
           <template v-else-if="column.dataIndex === 'acceptanceResponseTime'">
@@ -470,7 +473,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../store/auth'
 import { message } from 'ant-design-vue'
@@ -733,8 +736,14 @@ const flightChannelResults = computed(() => [
     ? assignments.map(flightAssignmentSummary).join('；')
     : '未覆盖（计划缺少该渠道）' }
 }))
-// 从异常列表跳转时带?step=n，滚动并高亮对应步骤（DEF-S3-064）
-const highlightStep = ref(route.query.step ? Number(route.query.step) : null)
+// 从异常列表跳转时带?step=n，滚动并高亮对应步骤（DEF-S3-064 / JSAICCSKCX-139）
+function parseHighlightStep(raw) {
+  const val = Array.isArray(raw) ? raw[0] : raw
+  if (val === undefined || val === null || val === '') return null
+  const num = Number(val)
+  return Number.isFinite(num) ? num : null
+}
+const highlightStep = ref(parseHighlightStep(route.query.step))
 const retryModalVisible = ref(false)
 const retryGoal = ref('')
 const retryReason = ref('')
@@ -886,9 +895,44 @@ function checkLabel(result) {
   if (!result) return '未执行'
   return result === 'PASS' ? '通过' : '不通过'
 }
+const ABNORMAL_STEP_STATUSES = new Set(['FAILED', 'TIMEOUT', 'ERROR', 'REJECTED', 'ABNORMAL'])
+function isHighlightedStep(record) {
+  return highlightStep.value != null && Number(record?.stepSeq) === highlightStep.value
+}
+function stepAssignmentRowClassName(record) {
+  if (isHighlightedStep(record)) return 'step-row-highlighted'
+  if (ABNORMAL_STEP_STATUSES.has(record?.stepStatus)) return 'step-row-abnormal'
+  return ''
+}
 function stepStatusLabel(status) {
-  const map = { PENDING_ASSIGNMENT: '待分配', EXECUTING: '执行中', COMPLETED: '已完成', FAILED: '失败', FROZEN: '已冻结', SKIPPED: '条件分支跳过' }
+  const map = {
+    PENDING_ASSIGNMENT: '待分配',
+    EXECUTING: '执行中',
+    COMPLETED: '已完成',
+    FAILED: '失败',
+    TIMEOUT: '已超时',
+    ERROR: '异常',
+    REJECTED: '已拒绝',
+    ABNORMAL: '异常',
+    FROZEN: '已冻结',
+    SKIPPED: '条件分支跳过'
+  }
   return map[status] || status
+}
+function stepStatusColor(status) {
+  const map = {
+    PENDING_ASSIGNMENT: 'blue',
+    EXECUTING: 'processing',
+    COMPLETED: 'green',
+    FAILED: 'red',
+    TIMEOUT: 'volcano',
+    ERROR: 'red',
+    REJECTED: 'red',
+    ABNORMAL: 'volcano',
+    FROZEN: 'default',
+    SKIPPED: 'default'
+  }
+  return map[status] || 'default'
 }
 function flightAssignmentSummary(assignment) {
   if (assignment.stepStatus === 'SKIPPED' && assignment.reasonCode === 'FLIGHT_CHANNEL_UNAVAILABLE') {
@@ -996,9 +1040,20 @@ function scrollToHighlightedStep() {
   if (scrolled || highlightStep.value == null) return
   nextTick(() => {
     const el = document.getElementById(`step-${highlightStep.value}`)
-    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); scrolled = true }
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      scrolled = true
+    }
   })
 }
+
+watch(() => route.query.step, (newStep) => {
+  highlightStep.value = parseHighlightStep(newStep)
+  scrolled = false
+  if (highlightStep.value != null && stepAssignments.value.length) {
+    scrollToHighlightedStep()
+  }
+})
 
 const switchBaselineVisible = ref(false)
 const switchBaselineReason = ref('')
@@ -1185,3 +1240,32 @@ onUnmounted(() => {
   stopPoll()
 })
 </script>
+
+<style scoped>
+.step-seq-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.step-seq-highlighted {
+  font-weight: 600;
+  color: #cf1322;
+}
+:deep(.step-row-highlighted > td) {
+  background-color: #fff2e8 !important;
+  transition: background-color 0.25s ease;
+}
+:deep(.step-row-highlighted:hover > td) {
+  background-color: #ffd8bf !important;
+}
+:deep(.step-row-highlighted > td:first-child) {
+  box-shadow: inset 4px 0 0 #ff4d4f;
+}
+:deep(.step-row-abnormal > td) {
+  background-color: #fff1f0;
+}
+:deep(.step-row-abnormal > td:first-child) {
+  box-shadow: inset 3px 0 0 #ffa39e;
+}
+</style>

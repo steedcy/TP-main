@@ -5,8 +5,10 @@
       <a-button type="primary" @click="openForm(null)">新增能力</a-button>
       <a-select
         v-if="availableTemplates.length"
+        v-model:value="selectedTemplateCode"
         placeholder="基于标准能力模板新增"
         style="width: 240px"
+        allow-clear
         @change="openFormFromTemplate"
       >
         <a-select-option v-for="t in availableTemplates" :key="t.templateCode" :value="t.templateCode">
@@ -58,7 +60,12 @@
           <a-input v-model:value="form.capabilityName" maxlength="64" />
         </a-form-item>
         <a-form-item label="能力类型" name="capabilityType">
-          <a-select v-model:value="form.capabilityType" :disabled="isEdit" placeholder="仅展示所属设备类型支持的能力类型">
+          <a-select
+            v-model:value="form.capabilityType"
+            :disabled="isEdit"
+            placeholder="仅展示所属设备类型支持的能力类型"
+            @change="handleCapabilityTypeChange"
+          >
             <a-select-option v-for="c in supportedCapabilities" :key="c" :value="c">{{ capabilityLabel(c) }}</a-select-option>
           </a-select>
         </a-form-item>
@@ -127,6 +134,7 @@ const list = ref([])
 const supportedCapabilities = ref([])
 const availableTemplates = ref([])
 const allTemplates = ref([])
+const selectedTemplateCode = ref(undefined)
 
 const columns = [
   { title: '能力编码', dataIndex: 'capabilityCode' },
@@ -161,7 +169,23 @@ async function fetchSupportedCapabilities() {
   }
   supportedCapabilities.value = supported
 
-  const templates = (await listCapabilityTemplates(device.deviceTypeCode)).data
+  const ownTemplates = (await listCapabilityTemplates(device.deviceTypeCode)).data || []
+  let mergedList = [...ownTemplates]
+  if ((device.isSimulator || device.deviceTypeCode === 'SIMULATOR')
+    && device.simulatedDeviceType
+    && device.simulatedDeviceType !== device.deviceTypeCode) {
+    const simTemplates = (await listCapabilityTemplates(device.simulatedDeviceType)).data || []
+    mergedList = [...mergedList, ...simTemplates]
+  }
+  const dedupedMap = new Map()
+  for (const tpl of mergedList) {
+    const key = tpl.templateCode || String(tpl.id)
+    const existing = dedupedMap.get(key)
+    if (!existing || (existing.templateStatus !== 'ACTIVE' && tpl.templateStatus === 'ACTIVE')) {
+      dedupedMap.set(key, tpl)
+    }
+  }
+  const templates = Array.from(dedupedMap.values())
   allTemplates.value = templates
   availableTemplates.value = templates.filter(t => t.templateStatus === 'ACTIVE')
 }
@@ -172,6 +196,11 @@ const isEdit = ref(false)
 const formRef = ref(null)
 let paramKeySeq = 0
 const withKeys = (params) => (params || []).map(p => ({ ...p, __key: `k${paramKeySeq++}` }))
+const withTemplateParams = (params) => (params || []).map(p => ({
+  ...p,
+  locked: p.required === true,
+  __key: `k${paramKeySeq++}`
+}))
 const emptyForm = () => ({
   capabilityCode: '', capabilityName: '', capabilityType: undefined,
   inputParams: [], outputParams: [], applicableCondition: '', capabilityDescription: '', templateId: null
@@ -199,13 +228,37 @@ function openForm(record) {
   formVisible.value = true
 }
 
+function findTemplateByCapabilityType(capabilityType) {
+  if (!capabilityType) return null
+  return availableTemplates.value.find(t => t.capabilityType === capabilityType)
+    || allTemplates.value.find(t => t.capabilityType === capabilityType)
+    || null
+}
+
+function handleCapabilityTypeChange(capabilityType) {
+  if (isEdit.value) return
+  const t = findTemplateByCapabilityType(capabilityType)
+  if (t) {
+    form.templateId = t.id
+    form.inputParams = withTemplateParams(t.inputParams)
+    form.outputParams = withTemplateParams(t.outputParams)
+  } else {
+    form.templateId = null
+    form.inputParams = []
+    form.outputParams = []
+  }
+}
+
 function openFormFromTemplate(templateCode) {
-  const t = allTemplates.value.find(x => x.templateCode === templateCode)
+  if (!templateCode) return
+  const t = availableTemplates.value.find(x => x.templateCode === templateCode)
+    || allTemplates.value.find(x => x.templateCode === templateCode)
+  selectedTemplateCode.value = undefined
   if (!t) return
   isEdit.value = false
   Object.assign(form, {
     capabilityCode: '', capabilityName: t.templateName, capabilityType: t.capabilityType,
-    inputParams: withKeys(t.inputParams), outputParams: withKeys(t.outputParams),
+    inputParams: withTemplateParams(t.inputParams), outputParams: withTemplateParams(t.outputParams),
     applicableCondition: '', capabilityDescription: t.templateDescription, templateId: t.id
   })
   formVisible.value = true
@@ -228,8 +281,8 @@ async function handleSubmit() {
   submitLoading.value = true
   try {
     const strippedParams = {
-      inputParams: form.inputParams.map(({ __key, ...rest }) => rest),
-      outputParams: form.outputParams.map(({ __key, ...rest }) => rest)
+      inputParams: form.inputParams.map(({ __key, locked, ...rest }) => rest),
+      outputParams: form.outputParams.map(({ __key, locked, ...rest }) => rest)
     }
     if (isEdit.value) {
       // 后端 UpdateDeviceCapabilityRequest 白名单：编码/类型不可改
