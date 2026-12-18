@@ -82,11 +82,12 @@ const metricLabels = { agentTotal: '设备代理总数', agentOnline: '在线代
   statusCounts: '任务状态分布', latestExceptions: '最新异常列表' }
 const selectedException = ref(null)
 const taskStatusList = [
-  { key: 'PLANNING', label: '待规划' }, { key: 'SUPERVISING', label: '监督判定中' },
-  { key: 'PENDING_ASSIGNMENT', label: '待分配' }, { key: 'DOWNGRADING', label: '降级执行中' },
-  { key: 'EXECUTING', label: '执行中' }, { key: 'COMPLETED', label: '已完成' },
-  { key: 'FAILED', label: '失败' }, { key: 'PENDING_MANUAL', label: '待人工处理' },
-  { key: 'MANUAL_TERMINATED', label: '人工终止' }
+  { key: 'PLANNING', label: '待规划' },
+  { key: 'EXECUTING', label: '执行中' },
+  { key: 'COMPLETED', label: '已完成' },
+  { key: 'FAILED', label: '失败' },
+  { key: 'PENDING_MANUAL', label: '待人工处理' },
+  { key: 'MANUAL_TERMINATED', label: '已人工终止' }
 ]
 
 function display(value) { return value == null ? '--' : value }

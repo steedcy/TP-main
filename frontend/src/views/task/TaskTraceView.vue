@@ -3,13 +3,13 @@
     <a-col :span="9">
       <!-- 对应5.7.1界面元素：任务编号、时间范围、任务族/状态筛选 -->
       <a-space direction="vertical" style="width: 100%; margin-bottom: 12px">
-        <a-input v-model:value="filters.taskCode" placeholder="任务编号（精确）" allow-clear @pressEnter="fetchList" />
+        <a-input v-model:value="filters.taskCode" placeholder="任务编号（支持模糊查询）" :maxlength="32" allow-clear @pressEnter="fetchList" />
         <a-range-picker v-model:value="timeRange" format="YYYY-MM-DD" style="width: 100%" />
         <a-select v-model:value="filters.taskFamily" placeholder="任务族" allow-clear style="width: 100%">
           <a-select-option v-for="d in taskDefinitions" :key="d.definitionCode" :value="d.definitionCode">{{ d.taskName }}</a-select-option>
         </a-select>
         <a-select v-model:value="filters.status" placeholder="任务状态" allow-clear style="width: 100%">
-          <a-select-option v-for="s in statusOptions" :key="s.key" :value="s.key">{{ s.label }}</a-select-option>
+          <a-select-option v-for="s in filterStatusOptions" :key="s.key" :value="s.key">{{ s.label }}</a-select-option>
         </a-select>
         <div style="display: flex; gap: 8px">
           <a-button type="primary" style="flex: 1" @click="fetchList">查询</a-button>
@@ -151,8 +151,9 @@ const statusOptions = [
   { key: 'PENDING_ASSIGNMENT', label: '待分配' }, { key: 'DOWNGRADING', label: '降级执行中' },
   { key: 'EXECUTING', label: '执行中' }, { key: 'COMPLETED', label: '已完成' },
   { key: 'FAILED', label: '失败' }, { key: 'PENDING_MANUAL', label: '待人工处理' },
-  { key: 'MANUAL_TERMINATED', label: '人工终止' }
+  { key: 'MANUAL_TERMINATED', label: '已人工终止' }
 ]
+const filterStatusOptions = statusOptions.filter((s) => !['SUPERVISING', 'PENDING_ASSIGNMENT', 'DOWNGRADING'].includes(s.key))
 
 function statusLabel(status) {
   return statusOptions.find((s) => s.key === status)?.label || status

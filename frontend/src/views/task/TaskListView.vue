@@ -2,11 +2,11 @@
   <div>
     <a-space style="margin-bottom: 16px" wrap>
       <a-button type="primary" @click="submitVisible = true">提交任务</a-button>
-      <a-input v-model:value="filterTaskCode" placeholder="任务编号" allow-clear style="width: 180px" @pressEnter="onFilterChange" />
+      <a-input v-model:value="filterTaskCode" placeholder="任务编号（支持模糊查询）" :maxlength="32" allow-clear style="width: 200px" @pressEnter="onFilterChange" />
       <a-input v-model:value="filterGoalKeyword" placeholder="目标关键字" style="width: 180px" allow-clear
                :maxlength="100" data-testid="goal-keyword" @pressEnter="onFilterChange" />
       <a-select v-model:value="filterStatus" style="width: 160px" placeholder="按状态筛选" allow-clear>
-        <a-select-option v-for="s in statusOptions" :key="s.key" :value="s.key">{{ s.label }}</a-select-option>
+        <a-select-option v-for="s in filterStatusOptions" :key="s.key" :value="s.key">{{ s.label }}</a-select-option>
       </a-select>
       <a-select v-model:value="filterTaskFamily" style="width: 180px" placeholder="按任务族筛选" allow-clear>
         <a-select-option v-for="d in allTaskDefinitions" :key="d.definitionCode" :value="d.definitionCode">{{ d.taskName }}</a-select-option>
@@ -19,7 +19,10 @@
     <a-table :dataSource="list" :columns="columns" rowKey="id" :rowClassName="rowClassName"
              :pagination="pagination" @change="handleTableChange">
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'status'">
+        <template v-if="column.key === 'taskFamily'">
+          {{ translateTaskFamilyName(record.taskFamily, allTaskDefinitions) }}
+        </template>
+        <template v-else-if="column.key === 'status'">
           <a-tag :color="statusTagColor(record.status)">{{ statusLabel(record.status) }}</a-tag>
         </template>
         <template v-else-if="column.key === 'action'">
@@ -166,6 +169,7 @@ import { recentDaysRange, shouldDefaultToToday, buildListParams, formatDateOnly,
 import { formatDateTime } from '../../utils/dateTime'
 import { dynamicSceneFields, initialSceneValues, validateSceneValues, buildSceneParams } from '../../utils/sceneParams'
 import { DEFAULT_TERMINAL_POIS, POI_CATEGORIES, poiIcon } from '../../utils/terminalMap'
+import { translateTaskFamilyName } from '../../constants/taskDisplay'
 import { listTaskDefinitions } from '../../api/taskDefinition'
 
 const route = useRoute()
@@ -323,13 +327,14 @@ const statusOptions = [
   { key: 'PENDING_ASSIGNMENT', label: '待分配' }, { key: 'DOWNGRADING', label: '降级执行中' },
   { key: 'EXECUTING', label: '执行中' }, { key: 'COMPLETED', label: '已完成' },
   { key: 'FAILED', label: '失败' }, { key: 'PENDING_MANUAL', label: '待人工处理' },
-  { key: 'MANUAL_TERMINATED', label: '人工终止' }
+  { key: 'MANUAL_TERMINATED', label: '已人工终止' }
 ]
+const filterStatusOptions = statusOptions.filter((s) => !['SUPERVISING', 'PENDING_ASSIGNMENT', 'DOWNGRADING'].includes(s.key))
 
 const columns = [
   { title: '任务编号', dataIndex: 'taskCode' },
   { title: '任务目标', dataIndex: 'taskGoal' },
-  { title: '任务族', dataIndex: 'taskFamily' },
+  { title: '任务族', dataIndex: 'taskFamily', key: 'taskFamily' },
   { title: '状态', key: 'status' },
   { title: '创建时间', dataIndex: 'createdAt', customRender: ({ text }) => formatDateTime(text) },
   { title: '操作', key: 'action' }

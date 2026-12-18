@@ -74,5 +74,26 @@ class TaskGoalKeywordF020Test {
         assertTrue(select.contains("task_goal ILIKE"));
         assertTrue(select.contains("ESCAPE '\\'"), "转义字符必须显式声明，否则转义后的通配符在不同库里含义不一致");
         assertTrue(select.contains("is_dry_run = FALSE"), "试运行任务仍不进入任务列表");
+        assertTrue(select.contains("task_code ILIKE '%' || #{taskCode} || '%' ESCAPE '\\'"),
+                "任务编号应支持大小写不敏感模糊匹配并显式声明转义字符");
+    }
+
+    @Test
+    void taskCodeIsTrimmedTruncatedTo32AndEscapedForLike() {
+        assertEquals("TASK\\-2026".replace("\\-", "-"), TaskService.escapeLike("  TASK-2026  ", 32));
+        assertEquals("T\\%\\_\\\\1", TaskService.escapeLike("T%_\\1", 32));
+        assertEquals(32, TaskService.escapeLike("A".repeat(60), 32).length());
+        assertNull(TaskService.escapeLike("   ", 32));
+
+        TaskMapper mapper = mock(TaskMapper.class);
+        when(mapper.searchPaged(any(), any(), any(), any(), any(), any())).thenReturn(List.of());
+        TaskService service = new TaskService(mapper, mock(PlanVersionMapper.class), mock(ContextSnapshotMapper.class),
+                mock(com.airport.ai.device.DeviceAgentMapper.class), mock(com.airport.ai.planning.GoalUnderstandingService.class),
+                mock(TaskCodeGenerator.class), mock(com.airport.ai.event.TaskEventService.class),
+                mock(com.airport.ai.auth.OperationLogService.class), mock(TaskPlanningOrchestrator.class),
+                mock(TaskStepAssignmentMapper.class), mock(com.airport.ai.taskdef.TaskDefinitionService.class),
+                mock(com.airport.ai.device.DeviceAgentMessagingService.class));
+        service.list("  TASK_2026%\\01  ", null, null, null, null, null, 1, 20);
+        verify(mapper).searchPaged(eq("TASK\\_2026\\%\\\\01"), isNull(), isNull(), isNull(), isNull(), isNull());
     }
 }

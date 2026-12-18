@@ -328,7 +328,7 @@ class CorsSqlInjectionAndXssSecurityTest {
 
         ArgumentCaptor<String> taskGoalKwCaptor = ArgumentCaptor.forClass(String.class);
         verify(rawTaskMapper).searchPaged(
-                eq("TSK-001' UNION SELECT * FROM users --"),
+                eq("TSK-001' UNION SELECT * FROM use"),
                 isNull(),
                 isNull(),
                 taskGoalKwCaptor.capture(),

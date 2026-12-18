@@ -115,6 +115,7 @@ export const EVENT_REASON_LABELS = {
   MEASUREMENT_EVENT_REUSED: '已直接复用登记的测量事件',
   INFO_INCOMPLETE: '任务关键信息不完整，需补充',
   INFO_CHECK_OVERRIDE: '信息完整度校验已覆写通过',
+  GENERAL_SERVICE_PLAN_RETRY: '通用任务候选计划纠偏重试',
   MANUAL_MARK_FAILED: '操作员人工置为失败',
   NO_ONLINE_IDLE_CANDIDATE: '当前无在线空闲可用设备',
   ESCORT_CHANNEL_UNAVAILABLE: '移动服务机器人渠道不可用',

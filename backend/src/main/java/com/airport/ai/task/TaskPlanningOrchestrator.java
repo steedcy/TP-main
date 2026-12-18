@@ -36,6 +36,21 @@ public class TaskPlanningOrchestrator {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TaskPlanningOrchestrator.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_STEPS = 5;
+    private static final String GENERAL_SERVICE_FAMILY = "GENERAL_SERVICE";
+    private static final java.util.Set<String> RETRYABLE_GENERAL_PLAN_ERRORS = java.util.Set.of(
+            "ERR_STEP_LIMIT_EXCEEDED",
+            "ERR_STEP_FIELD_MISSING",
+            "ERR_STEP_DUPLICATE_SEQ",
+            "ERR_STEP_DEPENDENCY_ORDER",
+            "ERR_STEP_LOOP_DETECTED",
+            "ERR_CAPABILITY_PARAMETER_INVALID",
+            "ERR_CAPABILITY_NOT_IN_TASK_DEFINITION",
+            "ERR_LOCATION_OUT_OF_MAP",
+            "ERR_CROSS_ZONE_FIXED_DEVICE",
+            "ERR_MAX_DISTANCE_EXCEEDED",
+            "ERR_MOTION_SAFETY_FIELD",
+            "ERR_TASK_DEFINITION_CONSTRAINT"
+    );
 
     private final TaskMapper taskMapper;
     private final PlanVersionMapper planVersionMapper;
@@ -160,9 +175,14 @@ public class TaskPlanningOrchestrator {
             return;
         }
 
-        // 5.4.3 候选计划生成
+        // 5.4.3 候选计划生成（GENERAL_SERVICE 无基线模板，对可纠偏的格式/步骤数/参数校验失败允许至多 1 次受控重试，仍严格执行三类硬校验）
+        List<Map<String, Object>> snapshotAgents = contextSnapshotService.parseAgents(snapshot.getAgents());
+        List<String> allowedCapabilityTypes = allowedCapabilityTypes(task.getTaskFamily());
+        String expectedCompletionCondition = resolveExpectedCompletionCondition(task);
+        boolean allowGeneralRetry = GENERAL_SERVICE_FAMILY.equals(task.getTaskFamily());
+
         Long[] planCallLogIdHolder = new Long[1];
-        PlanningResponse planningResponse = callPlanningModel(task, snapshot, requiredCapabilities, planCallLogIdHolder);
+        PlanningResponse planningResponse = callPlanningModel(task, snapshot, requiredCapabilities, planCallLogIdHolder, null);
         if (planningResponse == null) {
             // 模型服务不可用/超时/结构无法解析，转基线模板降级或待人工，不下发设备指令
             downgradeOrManual(task, "候选计划生成失败或模型服务不可用");
@@ -170,23 +190,50 @@ public class TaskPlanningOrchestrator {
         }
 
         List<Map<String, Object>> steps = planningResponse.getPlanSteps();
+        PlanValidationResult validation = null;
         if (steps == null || PlanStepRules.executableCount(steps) > MAX_STEPS) {
-            // 备选路径2a：模型返回可执行步骤数超过5（条件节点不计、分支动作计数），直接判定结构校验失败，不做自动截断
-            com.airport.ai.event.TaskEvent limitEv = taskEventService.append(taskId, "PLAN_VALIDATED", "SYSTEM", "ERR_STEP_LIMIT_EXCEEDED",
-                    "候选计划可执行步骤数" + PlanStepRules.executableCount(steps) + "超过上限5或为空");
-            bindModelCallEvent(planCallLogIdHolder[0], limitEv);
-            downgradeOrManual(task, "候选计划结构校验失败：步骤数超过5或响应为空");
-            return;
+            String feedback = "可执行步骤数为" + PlanStepRules.executableCount(steps) + "，超过上限5或为空，请精简为1~5步最小必要方案";
+            if (allowGeneralRetry) {
+                taskEventService.append(taskId, "PLAN_GENERATED", "SYSTEM", "GENERAL_SERVICE_PLAN_RETRY",
+                        "通用任务首次候选计划步骤数超限或为空，触发1次受控纠偏重试: " + feedback);
+                PlanningResponse retried = callPlanningModel(task, snapshot, requiredCapabilities, planCallLogIdHolder, feedback);
+                if (retried != null) {
+                    planningResponse = retried;
+                    steps = retried.getPlanSteps();
+                }
+            }
+            if (steps == null || PlanStepRules.executableCount(steps) > MAX_STEPS) {
+                // 备选路径2a：模型返回可执行步骤数超过5（条件节点不计、分支动作计数），直接判定结构校验失败，不做自动截断
+                com.airport.ai.event.TaskEvent limitEv = taskEventService.append(taskId, "PLAN_VALIDATED", "SYSTEM", "ERR_STEP_LIMIT_EXCEEDED",
+                        "候选计划可执行步骤数" + PlanStepRules.executableCount(steps) + "超过上限5或为空");
+                bindModelCallEvent(planCallLogIdHolder[0], limitEv);
+                downgradeOrManual(task, "候选计划结构校验失败：步骤数超过5或响应为空");
+                return;
+            }
         }
 
         // 5.4.4 计划三类校验，约束校验维度接入5.6.1任务定义声明的可用能力类型范围
-        List<Map<String, Object>> snapshotAgents = contextSnapshotService.parseAgents(snapshot.getAgents());
-        List<String> allowedCapabilityTypes = allowedCapabilityTypes(task.getTaskFamily());
-        String expectedCompletionCondition = resolveExpectedCompletionCondition(task);
-        PlanValidationResult validation = expectedCompletionCondition != null
-                ? planValidationService.validate(steps, snapshotAgents, allowedCapabilityTypes, task.getTaskFamily(), 0, taskId, expectedCompletionCondition)
-                : planValidationService.validate(steps, snapshotAgents, allowedCapabilityTypes, task.getTaskFamily());
-        planValidationService.requireCoreScenarioCoverage(steps, task.getTaskFamily(), validation);
+        validation = validateCandidatePlan(steps, snapshotAgents, allowedCapabilityTypes, task.getTaskFamily(), taskId, expectedCompletionCondition);
+        if (!validation.isAllPassed() && allowGeneralRetry && isRetryableGeneralValidation(validation)) {
+            String feedback = buildValidationFeedback(validation);
+            taskEventService.append(taskId, "PLAN_GENERATED", "SYSTEM", "GENERAL_SERVICE_PLAN_RETRY",
+                    "通用任务首次候选计划未通过校验，触发1次受控纠偏重试: " + feedback);
+            PlanningResponse retried = callPlanningModel(task, snapshot, requiredCapabilities, planCallLogIdHolder, feedback);
+            if (retried != null) {
+                List<Map<String, Object>> retriedSteps = retried.getPlanSteps();
+                if (retriedSteps != null && PlanStepRules.executableCount(retriedSteps) <= MAX_STEPS) {
+                    planningResponse = retried;
+                    steps = retriedSteps;
+                    validation = validateCandidatePlan(steps, snapshotAgents, allowedCapabilityTypes, task.getTaskFamily(), taskId, expectedCompletionCondition);
+                } else {
+                    com.airport.ai.event.TaskEvent limitEv = taskEventService.append(taskId, "PLAN_VALIDATED", "SYSTEM", "ERR_STEP_LIMIT_EXCEEDED",
+                            "候选计划纠偏重试后可执行步骤数" + PlanStepRules.executableCount(retriedSteps) + "仍超过上限5或为空");
+                    bindModelCallEvent(planCallLogIdHolder[0], limitEv);
+                    downgradeOrManual(task, "候选计划结构校验失败：步骤数超过5或响应为空");
+                    return;
+                }
+            }
+        }
 
         PlanVersion planVersion = new PlanVersion();
         planVersion.setTaskId(taskId);
@@ -455,8 +502,45 @@ public class TaskPlanningOrchestrator {
         }
     }
 
+    private PlanValidationResult validateCandidatePlan(List<Map<String, Object>> steps,
+                                                       List<Map<String, Object>> snapshotAgents,
+                                                       List<String> allowedCapabilityTypes,
+                                                       String taskFamily,
+                                                       Long taskId,
+                                                       String expectedCompletionCondition) {
+        PlanValidationResult validation = expectedCompletionCondition != null
+                ? planValidationService.validate(steps, snapshotAgents, allowedCapabilityTypes, taskFamily, 0, taskId, expectedCompletionCondition)
+                : planValidationService.validate(steps, snapshotAgents, allowedCapabilityTypes, taskFamily);
+        planValidationService.requireCoreScenarioCoverage(steps, taskFamily, validation);
+        return validation;
+    }
+
+    private boolean isRetryableGeneralValidation(PlanValidationResult validation) {
+        if (validation == null || validation.getErrors().isEmpty()) return false;
+        for (var err : validation.getErrors()) {
+            String code = err.getReasonCode();
+            if (code == null || !RETRYABLE_GENERAL_PLAN_ERRORS.contains(code)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String buildValidationFeedback(PlanValidationResult validation) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < validation.getErrors().size(); i++) {
+            var err = validation.getErrors().get(i);
+            if (i > 0) sb.append("；");
+            sb.append("步骤").append(err.getStepSeq() == null ? "-" : err.getStepSeq())
+              .append("[").append(err.getReasonCode()).append("]: ")
+              .append(err.getDescription());
+        }
+        return sb.toString();
+    }
+
     @SuppressWarnings("unchecked")
-    private PlanningResponse callPlanningModel(Task task, ContextSnapshot snapshot, List<String> requiredCapabilities, Long[] callLogIdHolder) {
+    private PlanningResponse callPlanningModel(Task task, ContextSnapshot snapshot, List<String> requiredCapabilities,
+                                               Long[] callLogIdHolder, String retryFeedback) {
         PlanningRequest request = new PlanningRequest();
         request.setRequestId(UUID.randomUUID().toString());
         request.setTaskGoal(SceneParamsPrivacyGuard.sanitizeGoal(task.getTaskGoal()));
@@ -493,6 +577,9 @@ public class TaskPlanningOrchestrator {
         String definitionConstraint = resolveConstraintDescription(task);
         if (definitionConstraint != null && !definitionConstraint.isBlank()) {
             constraints.add(definitionConstraint);
+        }
+        if (retryFeedback != null && !retryFeedback.isBlank()) {
+            constraints.add("纠偏重试（上次候选计划未通过校验，请严格修正以下问题后重新生成，严禁新增未声明参数或超出5步上限）：" + retryFeedback);
         }
         request.setConstraints(constraints.stream().distinct().toList());
 

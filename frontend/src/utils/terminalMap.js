@@ -331,9 +331,9 @@ export function translateTaskFamily(family) {
     FLIGHT_CHANGE_RESPONSE: '航班变更应对场景',
     OVERSIZE_BAGGAGE_HANDLING: '超规行李处置场景',
     SPECIAL_PASSENGER_SERVICE: '特殊旅客协同服务场景',
-    GENERAL_SERVICE: '通用协同服务场景'
+    GENERAL_SERVICE: '通用任务'
   }
-  return map[family] || family || '通用协同任务'
+  return map[family] || family || '通用任务'
 }
 
 export function translateChangeType(type) {

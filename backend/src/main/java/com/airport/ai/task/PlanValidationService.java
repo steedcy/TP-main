@@ -337,11 +337,14 @@ public class PlanValidationService {
                 }
                 if (!schemas.isEmpty()) {
                     boolean valid=false;
+                    String lastReason=null;
                     for (var schema:schemas) try {
                         String json=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(schema.get("inputParams"));
                         com.airport.ai.device.ParameterValues.materialize(json,(Map<String,Object>)inputs); valid=true; break;
-                    } catch (Exception ignored) { }
-                    if (!valid) result.failConstraint("输入参数与当前能力定义不匹配",stepSeq,"ERR_CAPABILITY_PARAMETER_INVALID");
+                    } catch (Exception ex) { lastReason=ex.getMessage(); }
+                    if (!valid) result.failConstraint(lastReason != null && !lastReason.isBlank()
+                            ? "输入参数与当前能力定义不匹配: " + lastReason : "输入参数与当前能力定义不匹配",
+                            stepSeq,"ERR_CAPABILITY_PARAMETER_INVALID");
                 }
             }
             // 对应TC-039.S2、TC-041.S2、SRS_F013.R03：无资源冲突硬性校验

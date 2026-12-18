@@ -33,8 +33,8 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             任务族归类规则：
             1) 若 request.taskFamily 已指定（非空），必须直接按照 request.taskFamily 对应的任务定义规则进行解析，并将 inferredTaskFamily 原样设为 request.taskFamily，严禁改判或替换为其他任务族；
             2) 若 request.taskFamily 未指定（为 null 或空），则由模型自动判断：优先匹配三类核心预置场景（OVERSIZE_BAGGAGE_HANDLING、SPECIAL_PASSENGER_SERVICE、FLIGHT_CHANGE_RESPONSE）或其他更具体的已启用任务定义；
-            3) 当未指定 taskFamily 且目标无法归类到上述特定场景，但属于机场服务且可通过 enabledTaskDefinitions 中 GENERAL_SERVICE（通用协同服务）声明的设备能力支持（如信息展示、航显更新、导航引导、陪同、通知、行李测量或超规告警等）时，将 inferredTaskFamily 设为 "GENERAL_SERVICE" 且 unrelatedToAnyFamily=false；
-            归类为 GENERAL_SERVICE 时，仅在缺少执行所必需的关键事实（如明确需要引导/移动却无法确定目的地）时才设 infoComplete=false 并提问，其余情况不做额外字段限制。
+            3) 当未指定 taskFamily 且目标无法归类到上述特定场景，但属于机场服务且可通过 enabledTaskDefinitions 中 GENERAL_SERVICE（通用任务）声明的设备能力支持（如问询、信息展示、航显更新、导航引导、陪同、广播通知、寻人、行李测量或超规告警等单设备或多设备任务）时，将 inferredTaskFamily 设为 "GENERAL_SERVICE" 且 unrelatedToAnyFamily=false；
+            归类为 GENERAL_SERVICE 时，同时支持单设备单步任务（如纯展示/播报/问询）与多设备协同任务，仅在缺少执行所必需的关键事实（如明确需要引导/移动却无法确定目的地）时才设 infoComplete=false 并提问，其余情况不做额外字段限制。
             仅当目标与指定任务族（或未指定时与所有已启用任务定义及任何可用设备能力）完全无关、无法由设备能力支持时，才返回 unrelatedToAnyFamily=true、infoComplete=false。
             正常解析的 resultCode="0"，即使需要补充信息也是正常解析；无法解析时 resultCode="1002"。
             必须仅返回一个 JSON 对象，包含以下全部字段：
@@ -71,6 +71,11 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             1) OVERSIZE_BAGGAGE_HANDLING 必须包含 CAP_BAGGAGE_MEASURE、CAP_OVERSIZE_ALERT、CAP_INFO_DISPLAY、CAP_NAVIGATION（其中 CAP_INFO_DISPLAY 使用静态提示文案并配置超规后触发的 precondition，CAP_NAVIGATION 用于引导旅客前往目标点位）；
             2) SPECIAL_PASSENGER_SERVICE 必须包含 CAP_INFO_DISPLAY、CAP_NOTIFICATION、CAP_ESCORT（若 sceneParams 未单独给出 assistanceType，可结合 taskGoal 语义确定协助类型）；
             3) FLIGHT_CHANGE_RESPONSE 必须包含 CAP_FLIGHT_UPDATE、CAP_INFO_DISPLAY，以及 CAP_NOTIFICATION 或 CAP_NAVIGATION（至少其一）。
+            4) GENERAL_SERVICE（通用任务）用于兜底承接三类预置场景以外的所有开放式机场服务目标（不强制凑齐三类预置场景渠道，严禁堆砌无关步骤）：
+               - 仅从 eligibleCapabilityTypes 中选取完成目标所需的最小必要能力集合，步骤数严格控制在 1~remainingStepQuota（≤5）步；
+               - 明确区分单设备任务与多设备协同任务：单步问询/信息展示/广播通知/寻人播报只需 1~2 步（如 CAP_INFO_DISPLAY 或 CAP_NOTIFICATION），不要强行追加移动或陪同步骤；涉及指引、陪护或跨区协同（如先由移动机器人引导至目标区再调用固定设备）再按实际顺序组合多步；
+               - 7 类开放能力语义参考：CAP_INFO_DISPLAY（智慧屏信息展示）、CAP_NOTIFICATION（语音/屏幕播报通知）、CAP_NAVIGATION（移动机器人路线引导）、CAP_ESCORT（移动机器人全程陪同/陪护）、CAP_FLIGHT_UPDATE（航班信息/航延屏更新）、CAP_BAGGAGE_MEASURE（行李尺寸重量测量）、CAP_OVERSIZE_ALERT（超规行李告警）；
+               - 每一步 inputParams 必须严格对齐 capabilityContext[].capabilitySchema.inputParams 中声明的参数名、类型、必填项与取值范围，禁止添加未声明的多余键（否则会被校验拒绝）；涉及点位参数时必须使用 terminalPois 中真实存在的 poiCode（不要编造自然语言地名或坐标对象），无明确点位且参数非必填时可省略。
             输入 sceneParams 是唯一场景事实来源；结合任务定义的约束及完成条件规划。
             completedSteps 仅用于理解已完成工作，不得重复或改写；仅返回未完成部分的替换步骤。
             步骤数不得超过 remainingStepQuota，任务总上限5。无候选能力或信息不足时返回失败，不得输出假成功。
@@ -222,6 +227,10 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             // 若提交时已指定具体任务族，则强制沿用指定任务族执行后续工作，不因模型倾向改判而失败或变更任务族
             if (!requestedFamily.isBlank() && !unrelated) {
                 inferred = requestedFamily;
+            } else if (requestedFamily.isBlank() && !unrelated && inferred.isBlank()
+                    && enabledCodes.contains("GENERAL_SERVICE")) {
+                // 未指定任务族且模型判定有关但漏填 inferredTaskFamily 时，兜底归入 GENERAL_SERVICE（通用任务）
+                inferred = "GENERAL_SERVICE";
             }
             if (!inferred.isBlank() && !enabledCodes.contains(inferred)) throw invalid("返回了未启用的任务族");
             if (complete && (unrelated || !enabledCodes.contains(inferred)
@@ -235,6 +244,8 @@ public class MoonshotModelService implements GoalUnderstandingService, PlanningM
             GoalUnderstandingResponse result = mapper.treeToValue(json, GoalUnderstandingResponse.class);
             if (!requestedFamily.isBlank()) {
                 result.setInferredTaskFamily(requestedFamily);
+            } else if (!inferred.isBlank() && (result.getInferredTaskFamily() == null || result.getInferredTaskFamily().isBlank())) {
+                result.setInferredTaskFamily(inferred);
             }
             return result;
         } catch (MoonshotChatClient.CallFailure ex) {

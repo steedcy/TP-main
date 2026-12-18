@@ -163,20 +163,25 @@ public class TaskService {
         return list(taskCode, status, taskFamily, null, createdFrom, createdTo, page, size);
     }
 
-    /** 增加目标关键字筛选（SRS_F020.R06，DEF-S3-006）：对任务目标做不区分大小写的包含查询；转义 LIKE 通配符，最长100字。 */
+    /** 增加任务编号模糊筛选（最长32字，与 tasks.task_code 一致）与目标关键字筛选（最长100字）；均转义 LIKE 通配符。 */
     public PageResult<Task> list(String taskCode, TaskStatus status, String taskFamily,
                                   String goalKeyword,
                                   LocalDateTime createdFrom, LocalDateTime createdTo, int page, int size) {
+        String cleanTaskCode = escapeLike(taskCode, 32);
         String cleanKeyword = escapeLike(goalKeyword);
         PageHelper.startPage(page, size);
         return PageResult.of(new PageInfo<>(taskMapper.searchPaged(
-                blankToNull(taskCode), status, blankToNull(taskFamily), cleanKeyword, createdFrom, createdTo)));
+                cleanTaskCode, status, blankToNull(taskFamily), cleanKeyword, createdFrom, createdTo)));
     }
 
     static String escapeLike(String input) {
+        return escapeLike(input, 100);
+    }
+
+    static String escapeLike(String input, int maxLength) {
         if (input == null || input.isBlank()) return null;
         String trimmed = input.trim();
-        if (trimmed.length() > 100) trimmed = trimmed.substring(0, 100);
+        if (maxLength > 0 && trimmed.length() > maxLength) trimmed = trimmed.substring(0, maxLength);
         return trimmed.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 

@@ -119,7 +119,7 @@ class MoonshotModelServiceTest {
     void supportsGeneralServiceCatchAllFamilyForUnderstandingAndPlanning() throws Exception {
         TaskDefinition general = new TaskDefinition();
         general.setDefinitionCode("GENERAL_SERVICE");
-        general.setTaskName("通用协同服务");
+        general.setTaskName("通用任务");
         general.setGoalTemplate("开放式机场服务目标");
         general.setSceneParams("[]");
         general.setAvailableCapabilityTypes("[\"CAP_INFO_DISPLAY\",\"CAP_NAVIGATION\",\"CAP_NOTIFICATION\"]");
@@ -183,7 +183,7 @@ class MoonshotModelServiceTest {
     void preservesExplicitTaskFamilyEvenWhenModelSuggestsAnotherFamily() throws Exception {
         TaskDefinition general = new TaskDefinition();
         general.setDefinitionCode("GENERAL_SERVICE");
-        general.setTaskName("通用协同服务");
+        general.setTaskName("通用任务");
         general.setGoalTemplate("开放式机场服务目标");
         general.setSceneParams("[]");
         general.setAvailableCapabilityTypes("[\"CAP_INFO_DISPLAY\",\"CAP_NAVIGATION\",\"CAP_ESCORT\"]");
@@ -203,5 +203,44 @@ class MoonshotModelServiceTest {
         GoalUnderstandingResponse understood = service.understand(request);
         assertTrue(understood.isSuccess());
         assertEquals("GENERAL_SERVICE", understood.getInferredTaskFamily());
+    }
+
+    @Test
+    void defaultsBlankInferredFamilyToGeneralServiceAndIncludesSevenCapabilityGuidanceInPlanPrompt() throws Exception {
+        TaskDefinition general = new TaskDefinition();
+        general.setDefinitionCode("GENERAL_SERVICE");
+        general.setTaskName("通用任务");
+        general.setGoalTemplate("开放式机场服务目标");
+        general.setSceneParams("[]");
+        general.setAvailableCapabilityTypes("[\"CAP_INFO_DISPLAY\",\"CAP_NOTIFICATION\"]");
+        when(definitions.findByDefinitionStatus("ENABLED")).thenReturn(List.of(flightDefinition(), general));
+
+        ObjectNode json = (ObjectNode) mapper.readTree("""
+                {"resultCode":"0","errorMessage":null,"origin":null,"destination":null,
+                 "constraints":[],"completionCondition":"已播报寻人通知","infoComplete":true,
+                 "missingInfoQuestions":[],"unrelatedToAnyFamily":false,"inferredTaskFamily":null}
+                """);
+        when(client.complete(anyString(), any(), any())).thenAnswer(inv -> {
+            String prompt = inv.getArgument(0);
+            assertTrue(prompt.contains("通用任务"));
+            return json;
+        });
+
+        GoalUnderstandingResponse understood = service.understand(goalRequest());
+        assertTrue(understood.isSuccess());
+        assertEquals("GENERAL_SERVICE", understood.getInferredTaskFamily());
+
+        PlanningRequest planReq = new PlanningRequest();
+        planReq.setTaskFamily("GENERAL_SERVICE");
+        planReq.setCapabilityContext(List.of(Map.of("capabilityType", "CAP_NOTIFICATION", "candidateCount", 1)));
+        doAnswer(inv -> {
+            String prompt = inv.getArgument(0);
+            assertTrue(prompt.contains("GENERAL_SERVICE（通用任务）"));
+            assertTrue(prompt.contains("单设备任务与多设备协同任务"));
+            assertTrue(prompt.contains("CAP_INFO_DISPLAY"));
+            assertTrue(prompt.contains("CAP_OVERSIZE_ALERT"));
+            throw new MoonshotChatClient.CallFailure("1002", "fixture");
+        }).when(client).complete(anyString(), any(), any());
+        assertFalse(service.generatePlan(planReq).isSuccess());
     }
 }
