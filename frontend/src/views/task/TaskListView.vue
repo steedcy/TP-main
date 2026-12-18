@@ -77,7 +77,11 @@
                          :color="isPoiSelected(poi.poiCode) ? 'blue' : undefined"
                          :title="`${poi.poiName} | 区域：${poi.zone || '—'} | 坐标：(${poi.x}, ${poi.y}) | 编码：${poi.poiCode}`"
                          @click="insertPoiIntoGoal(poi)">
-                    {{ poiIcon(poi) }} {{ formatPoiTagLabel(poi) }}
+                    <span v-if="isPoiBadgeText(poiIcon(poi))"
+                          class="poi-item-badge"
+                          :style="{ backgroundColor: group.color }">{{ poiIcon(poi) }}</span>
+                    <span v-else class="poi-item-icon">{{ poiIcon(poi) }}</span>
+                    <span class="poi-item-name">{{ formatPoiTagLabel(poi) }}</span>
                   </a-tag>
                 </div>
               </div>
@@ -169,7 +173,7 @@ import { recentDaysRange, shouldDefaultToToday, buildListParams, formatDateOnly,
 import { formatDateTime } from '../../utils/dateTime'
 import { dynamicSceneFields, initialSceneValues, validateSceneValues, buildSceneParams } from '../../utils/sceneParams'
 import { DEFAULT_TERMINAL_POIS, POI_CATEGORIES, poiIcon } from '../../utils/terminalMap'
-import { translateTaskFamilyName } from '../../constants/taskDisplay'
+import { resolvePoiDisplayName, translateTaskFamilyName } from '../../constants/taskDisplay'
 import { listTaskDefinitions } from '../../api/taskDefinition'
 
 const route = useRoute()
@@ -211,6 +215,12 @@ const duplicatePoiNames = computed(() => {
   }
   return new Set(Object.entries(counts).filter(([, c]) => c > 1).map(([k]) => k))
 })
+
+const POI_BADGE_TEXTS = new Set(POI_CATEGORIES.map((c) => c.badge))
+
+function isPoiBadgeText(icon) {
+  return POI_BADGE_TEXTS.has(icon)
+}
 
 function formatPoiTagLabel(poi) {
   const name = poi?.poiName || poi?.poiCode || ''
@@ -467,7 +477,9 @@ function flightPayload() {
     sceneParams.newGate = flight.newGate
     sceneParams.targetLocation = flight.newGate
   }
-  const goal = `请处理虚构航班${sceneParams.flightNumber}的${changeLabels[flight.changeType]}事件：${sceneParams.changeDescription}。原计划时间${sceneParams.originalTime}${sceneParams.newTime ? `，变更后时间${sceneParams.newTime}` : ''}${sceneParams.originalGate ? `，原登机口${sceneParams.originalGate}` : ''}${sceneParams.newGate ? `，新登机口${sceneParams.newGate}` : ''}。请由航延屏发布、智慧航显提示，并由机器人现场通知或引导。`
+  const originalGateLabel = sceneParams.originalGate ? resolvePoiDisplayName(sceneParams.originalGate, mapPois.value) : ''
+  const newGateLabel = sceneParams.newGate ? resolvePoiDisplayName(sceneParams.newGate, mapPois.value) : ''
+  const goal = `请处理虚构航班${sceneParams.flightNumber}的${changeLabels[flight.changeType]}事件：${sceneParams.changeDescription}。原计划时间${sceneParams.originalTime}${sceneParams.newTime ? `，变更后时间${sceneParams.newTime}` : ''}${originalGateLabel ? `，原登机口${originalGateLabel}` : ''}${newGateLabel ? `，新登机口${newGateLabel}` : ''}。请由航延屏发布、智慧航显提示，并由机器人现场通知或引导。`
   return { taskFamily: 'FLIGHT_CHANGE_RESPONSE', taskGoal: goal.slice(0, 500), sceneParams }
 }
 
@@ -613,10 +625,31 @@ onMounted(() => {
   gap: 6px;
 }
 .poi-item-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   cursor: pointer;
   user-select: none;
   margin-right: 0;
   transition: all 0.15s;
+}
+.poi-item-icon {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.poi-item-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  flex-shrink: 0;
 }
 .poi-item-tag:hover {
   border-color: #1677ff;

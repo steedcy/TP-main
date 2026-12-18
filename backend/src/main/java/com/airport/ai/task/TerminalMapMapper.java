@@ -44,11 +44,26 @@ public interface TerminalMapMapper {
                   @Param("zone") String zone,
                   @Param("linkedDeviceCode") String linkedDeviceCode);
 
-    @Update("UPDATE terminal_pois SET pos_x = #{x}, pos_y = #{y}, updated_at = CURRENT_TIMESTAMP " +
+    @Update("UPDATE terminal_pois SET poi_name = #{poiName}, pos_x = #{x}, pos_y = #{y}, updated_at = CURRENT_TIMESTAMP " +
             "WHERE linked_device_code = #{deviceCode}")
     int syncPoiByDeviceCode(@Param("deviceCode") String deviceCode,
+                            @Param("poiName") String poiName,
                             @Param("x") BigDecimal x,
                             @Param("y") BigDecimal y);
+
+    @Update("UPDATE terminal_pois SET poi_name = #{poiName}, updated_at = CURRENT_TIMESTAMP " +
+            "WHERE linked_device_code = #{deviceCode}")
+    int updatePoiNameByLinkedDeviceCode(@Param("deviceCode") String deviceCode,
+                                        @Param("poiName") String poiName);
+
+    @Delete("DELETE FROM terminal_pois WHERE linked_device_code = #{deviceCode}")
+    int deletePoiByLinkedDeviceCode(@Param("deviceCode") String deviceCode);
+
+    @Delete("DELETE FROM terminal_pois WHERE linked_device_code IS NOT NULL " +
+            "AND TRIM(linked_device_code) <> '' " +
+            "AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.device_code = terminal_pois.linked_device_code " +
+            "AND d.device_status <> 'DELETED')")
+    int deleteOrphanDevicePois();
 
     @Delete("DELETE FROM terminal_pois WHERE id = #{id}")
     int deletePoi(@Param("id") Long id);
@@ -79,6 +94,7 @@ public interface TerminalMapMapper {
     @Select("SELECT device_code AS \"deviceCode\", device_name AS \"deviceName\", " +
             "position_x AS \"x\", position_y AS \"y\", area_code AS \"zone\" " +
             "FROM devices WHERE simulated_device_type = 'BAGGAGE_SCANNER' " +
+            "AND device_status <> 'DELETED' " +
             "AND position_x IS NOT NULL AND position_y IS NOT NULL ORDER BY id ASC")
     List<Map<String, Object>> findBaggageScanners();
 }

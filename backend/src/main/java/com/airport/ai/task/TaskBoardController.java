@@ -9,6 +9,7 @@ import com.airport.ai.device.DeviceCommandRecord;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -107,23 +108,32 @@ public class TaskBoardController {
     @DeleteMapping("/pois/{id}")
     @PreAuthorize("hasRole('OPERATOR')")
     public ApiResponse<List<Map<String, Object>>> deletePoi(@PathVariable Long id) {
-        terminalMapMapper.deletePoi(id);
-        return ApiResponse.ok(terminalMapMapper.findAllPois());
+        int deleted = terminalMapMapper.deletePoi(id);
+        ApiResponse<List<Map<String, Object>>> resp = ApiResponse.ok(terminalMapMapper.findAllPois());
+        if (deleted == 0) {
+            resp.setMessage("该 POI 不存在或已被删除");
+        }
+        return resp;
     }
 
     @PostMapping("/pois/sync-scanners")
     @PreAuthorize("hasRole('OPERATOR')")
+    @Transactional
     public ApiResponse<List<Map<String, Object>>> syncScanners() {
+        terminalMapMapper.deleteOrphanDevicePois();
         List<Map<String, Object>> scanners = terminalMapMapper.findBaggageScanners();
         for (Map<String, Object> scanner : scanners) {
             String devCode = String.valueOf(scanner.get("deviceCode"));
+            Object rawName = scanner.get("deviceName");
+            String devName = (rawName == null || String.valueOf(rawName).isBlank())
+                    ? devCode : String.valueOf(rawName);
+            String poiName = devName + "测量点";
             BigDecimal x = new BigDecimal(String.valueOf(scanner.get("x")));
             BigDecimal y = new BigDecimal(String.valueOf(scanner.get("y")));
-            int updated = terminalMapMapper.syncPoiByDeviceCode(devCode, x, y);
+            int updated = terminalMapMapper.syncPoiByDeviceCode(devCode, poiName, x, y);
             if (updated == 0) {
-                String devName = String.valueOf(scanner.getOrDefault("deviceName", devCode));
                 String zone = scanner.get("zone") == null ? null : String.valueOf(scanner.get("zone"));
-                terminalMapMapper.insertPoi("测量点_" + devCode, devName + "测量点", "MEASURE",
+                terminalMapMapper.insertPoi("测量点_" + devCode, poiName, "MEASURE",
                         x, y, zone, devCode, currentUser.get().getUsername());
             }
         }

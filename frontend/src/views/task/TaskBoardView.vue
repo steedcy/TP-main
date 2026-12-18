@@ -56,10 +56,18 @@
                 {{ pickPassengerMode ? '点选旅客位置中…' : '地图点选旅客位置' }}
               </a-button>
               <a-button size="small" @click="handleExportGeoJson">导出 GeoJSON</a-button>
-              <label v-if="isOperator" class="geojson-import-btn">
-                <a-button size="small">导入 GeoJSON</a-button>
-                <input type="file" accept=".json,.geojson" style="display: none" @change="handleImportGeoJson" />
-              </label>
+              <template v-if="isOperator">
+                <a-tooltip title="导入 GeoJSON 文件以批量新增自定义 POI 点位与功能区域/走廊">
+                  <a-button size="small" @click="triggerGeoJsonImport">导入 GeoJSON</a-button>
+                </a-tooltip>
+                <input
+                  ref="geoJsonInputRef"
+                  type="file"
+                  accept=".json,.geojson"
+                  style="display: none"
+                  @change="handleImportGeoJson"
+                />
+              </template>
             </a-space>
             <a-space wrap size="small" style="margin-top: 6px;">
               <span style="font-size: 12px; color: #666;">图层：</span>
@@ -440,12 +448,14 @@ import {
   translateStepStatus,
   translateTaskFamily
 } from '../../utils/terminalMap'
+import { resolvePoiDisplayName } from '../../constants/taskDisplay'
 
 const route = useRoute()
 const authStore = useAuthStore()
 const isOperator = computed(() => authStore.role === 'OPERATOR')
 
 const mapEditorRef = ref(null)
+const geoJsonInputRef = ref(null)
 const mode = ref('live')
 const loading = ref(false)
 const taskList = ref([])
@@ -538,15 +548,19 @@ const sceneParamsObj = computed(() => {
 const passengerBasePoint = computed(() => {
   if (manualPassengerPoint.value) return manualPassengerPoint.value
   const sp = sceneParamsObj.value
-  if (Number.isFinite(Number(sp.passengerX)) && Number.isFinite(Number(sp.passengerY))) {
-    return {
-      x: Number(sp.passengerX),
-      y: Number(sp.passengerY),
-      label: sp.origin || `坐标 (${sp.passengerX}, ${sp.passengerY})`
-    }
-  }
   const parsed = currentTask.value?.goalParsingResult || {}
   const cand = sp.origin || sp.baggageLocation || parsed.origin
+  const hasCoord = sp.passengerX !== null && sp.passengerX !== undefined && sp.passengerX !== ''
+    && sp.passengerY !== null && sp.passengerY !== undefined && sp.passengerY !== ''
+    && Number.isFinite(Number(sp.passengerX)) && Number.isFinite(Number(sp.passengerY))
+  if (hasCoord) {
+    const px = Number(sp.passengerX)
+    const py = Number(sp.passengerY)
+    const resolved = cand ? resolveLocation(cand, pois.value, devices.value) : null
+    const label = resolved?.label
+      || (cand ? resolvePoiDisplayName(cand, pois.value) : `坐标 (${px}, ${py})`)
+    return { x: px, y: py, label }
+  }
   return resolveLocation(cand, pois.value, devices.value) || { x: 1036, y: 480, label: '旅客初始位置 (1036, 480)' }
 })
 
@@ -1149,7 +1163,8 @@ function filterTaskOption(input, option) {
 
 function handlePickPassenger(pt) {
   if (pt.code) {
-    manualPassengerPoint.value = pt
+    const displayLabel = pt.label && pt.label !== pt.code ? pt.label : resolvePoiDisplayName(pt.code, pois.value)
+    manualPassengerPoint.value = { ...pt, label: displayLabel }
     quickForm.origin = pt.code
     quickForm.passengerX = pt.x
     quickForm.passengerY = pt.y
@@ -1280,9 +1295,17 @@ async function handleSavePoi() {
 }
 
 async function handleDeletePoi(id) {
-  const res = await deletePoi(id)
-  pois.value = res.data || []
-  message.success('已删除 POI')
+  try {
+    const res = await deletePoi(id)
+    pois.value = Array.isArray(res.data) ? res.data : []
+    if (res.message && res.message !== 'success') {
+      message.info(res.message)
+    } else {
+      message.success('已删除 POI')
+    }
+  } catch {
+    await loadMapLayoutData()
+  }
 }
 
 async function handleSyncScanners() {
@@ -1309,52 +1332,117 @@ function handleExportGeoJson() {
   message.success('已导出标准 GeoJSON 矢量文件')
 }
 
+function triggerGeoJsonImport() {
+  geoJsonInputRef.value?.click()
+}
+
+function isValidCoordPair(pair) {
+  return Array.isArray(pair) && pair.length >= 2
+    && pair[0] !== null && pair[0] !== '' && Number.isFinite(Number(pair[0]))
+    && pair[1] !== null && pair[1] !== '' && Number.isFinite(Number(pair[1]))
+}
+
 async function handleImportGeoJson(e) {
-  const file = e.target.files?.[0]
+  const file = e.target?.files?.[0]
   if (!file) return
   try {
-    const geo = JSON.parse(await file.text())
-    const features = Array.isArray(geo.features) ? geo.features : []
-    let count = 0
-    for (const f of features) {
-      const p = f.properties || {}
-      if (f.geometry?.type === 'Point' && Array.isArray(f.geometry.coordinates)) {
-        const [x, y] = f.geometry.coordinates
-        await createPoi({
-          poiCode: p.poiCode || `GEO_POI_${Date.now()}_${count}`,
-          poiName: p.poiName || p.name || `导入点位 ${count + 1}`,
-          category: p.category || 'SERVICE',
-          x,
-          y,
-          zone: p.zone || ''
-        }).catch(() => {})
-        count++
-      } else if (f.geometry?.type === 'LineString' && Array.isArray(f.geometry.coordinates)) {
-        const pts = f.geometry.coordinates.map(([x, y]) => ({ x, y }))
-        await createMapRegion({
-          regionCode: p.regionCode || `GEO_CORR_${Date.now()}_${count}`,
-          regionName: p.regionName || p.name || `导入走廊 ${count + 1}`,
-          regionType: 'CORRIDOR',
-          geometryJson: JSON.stringify(pts)
-        }).catch(() => {})
-        count++
-      } else if (f.geometry?.type === 'Polygon' && Array.isArray(f.geometry.coordinates?.[0])) {
-        const pts = f.geometry.coordinates[0].slice(0, -1).map(([x, y]) => ({ x, y }))
-        await createMapRegion({
-          regionCode: p.regionCode || `GEO_ZONE_${Date.now()}_${count}`,
-          regionName: p.regionName || p.name || `导入区域 ${count + 1}`,
-          regionType: p.regionType || 'ISOLATED_ZONE',
-          geometryJson: JSON.stringify(pts)
-        }).catch(() => {})
-        count++
+    let geo
+    try {
+      geo = JSON.parse(await file.text())
+    } catch {
+      message.error('GeoJSON 文件解析失败，请确认文件内容为有效 JSON')
+      return
+    }
+    if (!geo || typeof geo !== 'object' || geo.type !== 'FeatureCollection' || !Array.isArray(geo.features)) {
+      message.error('无效的 GeoJSON 文件：需为包含 features 数组的 FeatureCollection')
+      return
+    }
+    if (geo.features.length === 0) {
+      message.warning('GeoJSON 文件中未包含任何要素')
+      return
+    }
+    const batchTs = Date.now()
+    let successCount = 0
+    let failCount = 0
+    let skippedCount = 0
+    for (let i = 0; i < geo.features.length; i++) {
+      const f = geo.features[i]
+      if (!f || typeof f !== 'object' || !f.geometry || typeof f.geometry !== 'object') {
+        skippedCount++
+        continue
+      }
+      const p = (f.properties && typeof f.properties === 'object') ? f.properties : {}
+      const geomType = f.geometry.type
+      const coords = f.geometry.coordinates
+      if (geomType === 'Point' && isValidCoordPair(coords)) {
+        try {
+          await createPoi({
+            poiCode: p.poiCode || `GEO_POI_${batchTs}_${i}`,
+            poiName: p.poiName || p.name || `导入点位 ${i + 1}`,
+            category: p.category || 'SERVICE',
+            x: Number(coords[0]),
+            y: Number(coords[1]),
+            zone: p.zone || ''
+          }, { silent: true })
+          successCount++
+        } catch {
+          failCount++
+        }
+      } else if (geomType === 'LineString' && Array.isArray(coords) && coords.length >= 2 && coords.every(isValidCoordPair)) {
+        const pts = coords.map(([x, y]) => ({ x: Number(x), y: Number(y) }))
+        try {
+          await createMapRegion({
+            regionCode: p.regionCode || `GEO_CORR_${batchTs}_${i}`,
+            regionName: p.regionName || p.name || `导入走廊 ${i + 1}`,
+            regionType: 'CORRIDOR',
+            geometryJson: JSON.stringify(pts)
+          }, { silent: true })
+          successCount++
+        } catch {
+          failCount++
+        }
+      } else if (geomType === 'Polygon' && Array.isArray(coords?.[0]) && coords[0].length >= 3 && coords[0].every(isValidCoordPair)) {
+        const ring = coords[0]
+        const first = ring[0]
+        const last = ring[ring.length - 1]
+        const isClosed = ring.length >= 4 && Number(first[0]) === Number(last[0]) && Number(first[1]) === Number(last[1])
+        const pts = (isClosed ? ring.slice(0, -1) : ring).map(([x, y]) => ({ x: Number(x), y: Number(y) }))
+        if (pts.length < 3) {
+          skippedCount++
+          continue
+        }
+        try {
+          await createMapRegion({
+            regionCode: p.regionCode || `GEO_ZONE_${batchTs}_${i}`,
+            regionName: p.regionName || p.name || `导入区域 ${i + 1}`,
+            regionType: p.regionType || 'ISOLATED_ZONE',
+            geometryJson: JSON.stringify(pts)
+          }, { silent: true })
+          successCount++
+        } catch {
+          failCount++
+        }
+      } else {
+        skippedCount++
       }
     }
-    await loadMapLayoutData()
-    message.success(`已导入 ${count} 项 GeoJSON 要素`)
-  } catch {
-    message.error('GeoJSON 文件解析失败')
+    if (successCount > 0) {
+      await loadMapLayoutData()
+    }
+    const detailParts = [`成功 ${successCount} 项`]
+    if (failCount > 0) detailParts.push(`失败 ${failCount} 项`)
+    if (skippedCount > 0) detailParts.push(`跳过 ${skippedCount} 项`)
+    if (successCount > 0 && failCount === 0 && skippedCount === 0) {
+      message.success(`成功导入 ${successCount} 项 GeoJSON 要素`)
+    } else if (successCount > 0) {
+      message.warning(`GeoJSON 导入完成：${detailParts.join('，')}`)
+    } else if (failCount > 0) {
+      message.error(`GeoJSON 导入失败：${detailParts.join('，')}（请检查编码是否重复或字段是否合法）`)
+    } else {
+      message.warning(`未导入任何要素：跳过 ${skippedCount} 项不支持或坐标无效的要素`)
+    }
   } finally {
-    e.target.value = ''
+    if (e.target) e.target.value = ''
   }
 }
 
@@ -1665,16 +1753,21 @@ function togglePlayback() {
 async function handleQuickSubmit() {
   quickSubmitting.value = true
   try {
-    const originLabel = quickForm.origin || `坐标(${quickForm.passengerX}, ${quickForm.passengerY})`
+    const originCode = quickForm.origin || `坐标(${quickForm.passengerX}, ${quickForm.passengerY})`
+    const originName = quickForm.origin
+      ? resolvePoiDisplayName(quickForm.origin, pois.value)
+      : `坐标(${quickForm.passengerX}, ${quickForm.passengerY})`
+    const viaName = quickForm.viaSecurity ? resolvePoiDisplayName(quickForm.viaSecurity, pois.value) : ''
+    const destName = quickForm.destination ? resolvePoiDisplayName(quickForm.destination, pois.value) : ''
     let payload
     if (quickForm.scenario === 'SPECIAL_PASSENGER_SERVICE') {
-      const viaText = quickForm.viaSecurity ? `经${quickForm.viaSecurity}` : ''
+      const viaText = viaName ? `经${viaName}` : ''
       payload = {
         taskFamily: 'SPECIAL_PASSENGER_SERVICE',
-        taskGoal: `请为虚构${quickForm.assistanceType}旅客在${originLabel}通过智慧航显显示会合提示、通知现场人员，并安排服务机器人前往会合后${viaText}陪同旅客前往${quickForm.destination}。`,
+        taskGoal: `请为虚构${quickForm.assistanceType}旅客在${originName}通过智慧航显显示会合提示、通知现场人员，并安排服务机器人前往会合后${viaText}陪同旅客前往${destName}。`,
         sceneParams: {
           assistanceType: quickForm.assistanceType,
-          origin: originLabel,
+          origin: originCode,
           passengerX: quickForm.passengerX,
           passengerY: quickForm.passengerY,
           viaSecurity: quickForm.viaSecurity || null,
@@ -1685,26 +1778,26 @@ async function handleQuickSubmit() {
       const today = new Date().toISOString().slice(0, 10)
       payload = {
         taskFamily: 'FLIGHT_CHANGE_RESPONSE',
-        taskGoal: `虚构航班CA1234原计划22:30，延误30分钟至23:00。旅客当前位于${originLabel}，请先由航延屏发布航班延误信息，然后由智慧航显展示当前位置到${quickForm.destination}的引导线路图，并安排移动服务机器人陪同旅客前往${quickForm.destination}。`,
+        taskGoal: `虚构航班CA1234原计划22:30，延误30分钟至23:00。旅客当前位于${originName}，请先由航延屏发布航班延误信息，然后由智慧航显展示当前位置到${destName}的引导线路图，并安排移动服务机器人陪同旅客前往${destName}。`,
         sceneParams: {
           eventSource: 'MANUAL_FORM',
           flightNumber: 'CA1234',
           changeType: 'DELAY',
           originalTime: `${today}T22:30:00`,
           newTime: `${today}T23:00:00`,
-          origin: originLabel,
+          origin: originCode,
           passengerX: quickForm.passengerX,
           passengerY: quickForm.passengerY,
           newGate: quickForm.destination,
-          changeDescription: `虚构航班CA1234延误30分钟，登机口${quickForm.destination}`
+          changeDescription: `虚构航班CA1234延误30分钟，登机口${destName}`
         }
       }
     } else {
       payload = {
         taskFamily: 'OVERSIZE_BAGGAGE_HANDLING',
-        taskGoal: `请测量${originLabel}当前行李的长宽高和重量；超规时上报告警、由智慧航显发布${quickForm.destination}办理提示，并由移动机器人提供导航；正常行李留存测量结果后结束。`,
+        taskGoal: `请测量${originName}当前行李的长宽高和重量；超规时上报告警、由智慧航显发布${destName}办理提示，并由移动机器人提供导航；正常行李留存测量结果后结束。`,
         sceneParams: {
-          baggageLocation: originLabel,
+          baggageLocation: originCode,
           passengerX: quickForm.passengerX,
           passengerY: quickForm.passengerY,
           targetCounter: quickForm.destination
@@ -1820,5 +1913,4 @@ onBeforeUnmount(() => {
 .bubble-content { flex: 1; font-size: 12px; }
 .bubble-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 .bubble-text { color: #333; word-break: break-word; }
-.geojson-import-btn { display: inline-block; cursor: pointer; }
 </style>

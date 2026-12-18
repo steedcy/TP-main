@@ -68,24 +68,24 @@ export function getMapLayout() {
   return request.get('/task-board/map-layout')
 }
 
-export function createPoi(data) {
-  return request.post('/task-board/pois', data)
+export function createPoi(data, config) {
+  return request.post('/task-board/pois', data, config)
 }
 
-export function updatePoi(id, data) {
-  return request.put(`/task-board/pois/${id}`, data)
+export function updatePoi(id, data, config) {
+  return request.put(`/task-board/pois/${id}`, data, config)
 }
 
-export function deletePoi(id) {
-  return request.delete(`/task-board/pois/${id}`)
+export function deletePoi(id, config) {
+  return request.delete(`/task-board/pois/${id}`, config)
 }
 
 export function syncScannerPois() {
   return request.post('/task-board/pois/sync-scanners')
 }
 
-export function createMapRegion(data) {
-  return request.post('/task-board/regions', data)
+export function createMapRegion(data, config) {
+  return request.post('/task-board/regions', data, config)
 }
 
 export function updateMapRegion(id, data) {

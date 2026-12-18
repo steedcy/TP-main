@@ -34,6 +34,7 @@ public class DeviceService {
     private final com.airport.ai.task.TaskExceptionService taskExceptionService;
     private final java.util.Set<String> presetAreas;
     private final com.airport.ai.devicetype.CapabilityTemplateMapper capabilityTemplateMapper;
+    private final com.airport.ai.task.TerminalMapMapper terminalMapMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ManagedSimulatorService simulators;
 
@@ -48,7 +49,26 @@ public class DeviceService {
                           @org.springframework.context.annotation.Lazy com.airport.ai.task.TaskExceptionService taskExceptionService,
                           @Value("${app.device.preset-areas:隔离区内,隔离区外}") String presetAreas,
                           com.airport.ai.devicetype.CapabilityTemplateMapper capabilityTemplateMapper) {
+        this(deviceMapper, deviceAgentMapper, operationLogService, deviceEventService, deviceAdapterClient,
+                eventPublisher, maxAccessObjectsSystem, deviceCapabilityMapper, taskExceptionService,
+                presetAreas, capabilityTemplateMapper, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DeviceService(DeviceMapper deviceMapper,
+                          DeviceAgentMapper deviceAgentMapper,
+                          OperationLogService operationLogService,
+                          DeviceEventService deviceEventService,
+                          DeviceAdapterClient deviceAdapterClient,
+                          ApplicationEventPublisher eventPublisher,
+                          @Value("${app.device.max-access-objects-system:30}") int maxAccessObjectsSystem,
+                          DeviceCapabilityMapper deviceCapabilityMapper,
+                          @org.springframework.context.annotation.Lazy com.airport.ai.task.TaskExceptionService taskExceptionService,
+                          @Value("${app.device.preset-areas:隔离区内,隔离区外}") String presetAreas,
+                          com.airport.ai.devicetype.CapabilityTemplateMapper capabilityTemplateMapper,
+                          com.airport.ai.task.TerminalMapMapper terminalMapMapper) {
         this.capabilityTemplateMapper = capabilityTemplateMapper;
+        this.terminalMapMapper = terminalMapMapper;
         this.deviceCapabilityMapper = deviceCapabilityMapper;
         this.taskExceptionService = taskExceptionService;
         this.presetAreas = java.util.Arrays.stream(presetAreas.split(",")).map(String::trim)
@@ -200,6 +220,7 @@ public class DeviceService {
                         "仿真体当前离线或不可达，无法同步位置坐标（" + ex.getMessage() + "）；请确认仿真体在线或先停用后再编辑");
             }
         }
+        String previousDeviceName = device.getDeviceName();
         device.setDeviceName(com.airport.ai.common.XssSanitizer.escapeHtml(request.getDeviceName()));
         device.setAreaCode(request.getAreaCode());
         device.setPositionX(request.getPositionX());
@@ -220,6 +241,11 @@ public class DeviceService {
         }
 
         deviceMapper.update(device);
+        if (terminalMapMapper != null && isBaggageScannerDevice(device)
+                && !java.util.Objects.equals(previousDeviceName, device.getDeviceName())
+                && device.getDeviceName() != null && !device.getDeviceName().isBlank()) {
+            terminalMapMapper.updatePoiNameByLinkedDeviceCode(device.getDeviceCode(), device.getDeviceName() + "测量点");
+        }
         Device saved = device;
         java.util.Map<String, Object> detail = new java.util.LinkedHashMap<>();
         detail.put("action", "UPDATE");
@@ -474,12 +500,20 @@ public class DeviceService {
         device.setUpdatedBy(operator.getUsername());
         device.setUpdatedAt(java.time.LocalDateTime.now());
         deviceMapper.update(device);
+        if (terminalMapMapper != null && isBaggageScannerDevice(device)) {
+            terminalMapMapper.deletePoiByLinkedDeviceCode(device.getDeviceCode());
+        }
         java.util.Map<String, Object> deleteDetail = new java.util.LinkedHashMap<>();
         deleteDetail.put("action", "DELETE");
         deleteDetail.put("before", beforeDevice);
         deleteDetail.put("after", null);
         operationLogService.record(operator.getId(), operator.getUsername(), operator.getRole(),
                 "DEVICE_DELETE", device.getDeviceCode(), "SUCCESS", null, deleteDetail);
+    }
+
+    private boolean isBaggageScannerDevice(Device device) {
+        return device != null && ("BAGGAGE_SCANNER".equals(device.getDeviceTypeCode())
+                || "BAGGAGE_SCANNER".equals(device.getSimulatedDeviceType()));
     }
 
     private java.util.Map<String, Object> deviceSummary(Device d) {
