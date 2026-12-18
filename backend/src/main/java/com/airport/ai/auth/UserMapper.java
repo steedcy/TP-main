@@ -13,6 +13,7 @@ public interface UserMapper {
     boolean existsByUsername(String username);
     List<User> findByStatusPaged(String status);
     List<User> findAllPaged();
+    int countActiveByRole(String role);
     int insert(User user);
     int update(User user);
 }

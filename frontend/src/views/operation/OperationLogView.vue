@@ -150,6 +150,8 @@ const operationTypeOptions = [
   { value: 'TASK_MANUAL_ACTION', label: '人工处置' },
   { value: 'MANUAL_HANDLING', label: '账号解锁（人工处置）' },
   { value: 'USER_CREATE', label: '账号创建' },
+  { value: 'USER_UPDATE', label: '账号编辑' },
+  { value: 'USER_DELETE', label: '账号删除' },
   { value: 'PASSWORD_RESET', label: '密码重置' },
   { value: 'USER_STATUS_CHANGE', label: '账号启停' }
 ]

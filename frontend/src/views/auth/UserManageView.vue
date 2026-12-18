@@ -18,12 +18,16 @@
         </template>
         <template v-else-if="column.key === 'action'">
           <a-space>
+            <a-button size="small" type="link" @click="openEdit(record)">编辑</a-button>
             <a-popconfirm title="确认解锁该账号？" @confirm="handleUnlock(record.id)" v-if="record.status === 'LOCKED'">
               <a-button size="small" type="link">解锁</a-button>
             </a-popconfirm>
             <a-button size="small" type="link" @click="openResetPassword(record.id)">重置密码</a-button>
+            <a-tooltip v-if="record.status === 'ACTIVE' && isSelf(record)" title="不允许停用当前登录账号">
+              <a-button size="small" type="link" disabled>停用</a-button>
+            </a-tooltip>
             <a-popconfirm
-              v-if="record.status !== 'LOCKED'"
+              v-else-if="record.status !== 'LOCKED'"
               :title="record.status === 'ACTIVE' ? '确认停用该账号？' : '确认启用该账号？'"
               @confirm="handleToggleStatus(record)"
             >
@@ -33,6 +37,16 @@
             <a-tooltip v-else title="锁定账号需先解锁">
               <a-button size="small" type="link" disabled>停用</a-button>
             </a-tooltip>
+            <a-tooltip v-if="deleteDisabledReason(record)" :title="deleteDisabledReason(record)">
+              <a-button size="small" type="link" danger disabled>删除</a-button>
+            </a-tooltip>
+            <a-popconfirm
+              v-else
+              title="确认删除该账号？删除后历史操作日志将保留。"
+              @confirm="handleDelete(record.id)"
+            >
+              <a-button size="small" type="link" danger>删除</a-button>
+            </a-popconfirm>
           </a-space>
         </template>
       </template>
@@ -57,7 +71,28 @@
           </a-select>
         </a-form-item>
         <a-form-item label="联系方式" name="contact">
-          <a-input v-model:value="createForm.contact" placeholder="手机号或邮箱" />
+          <a-input v-model:value="createForm.contact" :maxlength="11" placeholder="请输入11位手机号" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <a-modal v-model:open="editVisible" title="编辑账号" @ok="handleEdit" :confirmLoading="editLoading">
+      <a-form ref="editFormRef" :model="editForm" :rules="editRules" layout="vertical">
+        <a-form-item label="账号">
+          <a-input v-model:value="editForm.username" disabled />
+        </a-form-item>
+        <a-form-item label="姓名" name="realName">
+          <a-input v-model:value="editForm.realName" :maxlength="32" placeholder="请输入姓名" />
+        </a-form-item>
+        <a-form-item label="角色" name="role">
+          <a-select v-model:value="editForm.role" :disabled="editForm.userId === authStore.userId">
+            <a-select-option value="SYSTEM_ADMIN">系统管理员</a-select-option>
+            <a-select-option value="OPERATOR">运行操作员</a-select-option>
+            <a-select-option value="CONFIG_ADMIN">配置管理员</a-select-option>
+          </a-select>
+        </a-form-item>
+        <a-form-item label="联系方式" name="contact">
+          <a-input v-model:value="editForm.contact" :maxlength="11" placeholder="请输入11位手机号" />
         </a-form-item>
       </a-form>
     </a-modal>
@@ -80,7 +115,11 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
-import { listUsers, createUser, unlockUser, updateUserStatus, resetPassword } from '../../api/auth'
+import { listUsers, createUser, updateUser, deleteUser, unlockUser, updateUserStatus, resetPassword } from '../../api/auth'
+import { useAuthStore } from '../../store/auth'
+
+const authStore = useAuthStore()
+const MOBILE_PATTERN = /^1[3-9]\d{9}$/
 
 const list = ref([])
 const filterStatus = ref(undefined)
@@ -92,14 +131,39 @@ const createFormRef = ref(null)
 const createForm = reactive({ username: '', password: '', realName: '', role: 'OPERATOR', contact: '' })
 // 字段约束对应附录B 6.2.1节：账号1~32位、密码8~32位、姓名1~32位
 const createRules = {
-  username: [{ required: true, message: '请输入账号' }, { max: 32, message: '账号最长32位' }],
+  username: [
+    { required: true, whitespace: true, message: '请输入账号' },
+    { max: 32, message: '账号最长32位' }
+  ],
   password: [
     { required: true, message: '请输入初始密码' },
     { min: 8, max: 32, message: '密码长度需为8~32位' }
   ],
-  realName: [{ required: true, message: '请输入姓名' }],
+  realName: [
+    { required: true, whitespace: true, message: '请输入姓名' },
+    { max: 32, message: '姓名最长32位' }
+  ],
   role: [{ required: true, message: '请选择角色' }],
-  contact: [{ required: true, message: '请输入联系方式' }]
+  contact: [
+    { required: true, whitespace: true, message: '请输入联系方式' },
+    { pattern: MOBILE_PATTERN, message: '请输入正确的11位手机号' }
+  ]
+}
+
+const editVisible = ref(false)
+const editLoading = ref(false)
+const editFormRef = ref(null)
+const editForm = reactive({ userId: null, username: '', realName: '', role: 'OPERATOR', contact: '' })
+const editRules = {
+  realName: [
+    { required: true, whitespace: true, message: '请输入姓名' },
+    { max: 32, message: '姓名最长32位' }
+  ],
+  role: [{ required: true, message: '请选择角色' }],
+  contact: [
+    { required: true, whitespace: true, message: '请输入联系方式' },
+    { pattern: MOBILE_PATTERN, message: '请输入正确的11位手机号' }
+  ]
 }
 
 const resetPasswordVisible = ref(false)
@@ -128,6 +192,17 @@ function statusLabel(status) {
 }
 function statusColor(status) {
   return { ACTIVE: 'green', LOCKED: 'red', INACTIVE: 'default' }[status]
+}
+function isSelf(record) {
+  return record.id === authStore.userId
+}
+function isPresetAdmin(record) {
+  return (record.username || '').toLowerCase() === 'admin'
+}
+function deleteDisabledReason(record) {
+  if (isSelf(record)) return '不允许删除当前登录账号'
+  if (isPresetAdmin(record)) return '不允许删除预置系统管理员账号'
+  return ''
 }
 
 async function fetchList() {
@@ -196,7 +271,12 @@ async function handleCreate() {
   }
   createLoading.value = true
   try {
-    await createUser(createForm)
+    await createUser({
+      ...createForm,
+      username: createForm.username.trim(),
+      realName: createForm.realName.trim(),
+      contact: createForm.contact.trim()
+    })
     message.success('账号创建成功')
     createVisible.value = false
     Object.assign(createForm, { username: '', password: '', realName: '', role: 'OPERATOR', contact: '' })
@@ -204,6 +284,45 @@ async function handleCreate() {
   } finally {
     createLoading.value = false
   }
+}
+
+function openEdit(record) {
+  Object.assign(editForm, {
+    userId: record.id,
+    username: record.username,
+    realName: record.realName || '',
+    role: record.role,
+    contact: record.contact || ''
+  })
+  editVisible.value = true
+  editFormRef.value?.clearValidate()
+}
+
+async function handleEdit() {
+  try {
+    await editFormRef.value.validate()
+  } catch {
+    return
+  }
+  editLoading.value = true
+  try {
+    await updateUser(editForm.userId, {
+      realName: editForm.realName.trim(),
+      role: editForm.role,
+      contact: editForm.contact.trim()
+    })
+    message.success('账号修改成功')
+    editVisible.value = false
+    fetchList()
+  } finally {
+    editLoading.value = false
+  }
+}
+
+async function handleDelete(userId) {
+  await deleteUser(userId)
+  message.success('账号已删除')
+  fetchList()
 }
 
 onMounted(fetchList)

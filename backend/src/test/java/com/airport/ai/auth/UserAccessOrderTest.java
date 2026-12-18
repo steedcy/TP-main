@@ -67,7 +67,7 @@ class UserAccessOrderTest {
     void operatorWithValidBodyStillGets403() throws Exception {
         login("op-token", 7L, "OPERATOR");
         String body = "{\"username\":\"u1\",\"password\":\"Passw0rd!x\",\"realName\":\"n\","
-                + "\"role\":\"OPERATOR\",\"contact\":\"c\"}";
+                + "\"role\":\"OPERATOR\",\"contact\":\"13800138000\"}";
 
         mvc.perform(post("/api/v1/users").header("Authorization", "Bearer op-token")
                         .contentType(MediaType.APPLICATION_JSON).content(body))

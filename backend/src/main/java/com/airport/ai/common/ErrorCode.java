@@ -18,8 +18,8 @@ public enum ErrorCode {
     LOGIN_FAILED(2002, "账号或密码错误", HttpStatus.UNAUTHORIZED),
     FORBIDDEN(2003, "无权限访问", HttpStatus.FORBIDDEN),
     ACCOUNT_INACTIVE(2004, "账号或密码错误", HttpStatus.FORBIDDEN),
-    ACCOUNT_LOCKED(2005, "账号或密码错误", HttpStatus.FORBIDDEN),
-    ACCOUNT_JUST_LOCKED(2006, "账号或密码错误", HttpStatus.FORBIDDEN),
+    ACCOUNT_LOCKED(2005, "账号已锁定，请联系系统管理员解锁", HttpStatus.FORBIDDEN),
+    ACCOUNT_JUST_LOCKED(2006, "连续3次密码错误，账号已锁定，请联系系统管理员解锁", HttpStatus.FORBIDDEN),
 
     // 请求参数错误 3xxx
     PARAM_MISSING(3000, "请求参数缺失", HttpStatus.BAD_REQUEST),
@@ -34,6 +34,10 @@ public enum ErrorCode {
     USERNAME_TAKEN(4002, "用户名已被占用", HttpStatus.CONFLICT),
     USER_NOT_LOCKED(4003, "用户未锁定，无需解锁", HttpStatus.BAD_REQUEST),
     CANNOT_DISABLE_SELF(4004, "不允许停用当前登录账号", HttpStatus.BAD_REQUEST),
+    CANNOT_MODIFY_SELF_ROLE(4005, "不允许修改当前登录账号的角色", HttpStatus.BAD_REQUEST),
+    CANNOT_DELETE_SELF(4006, "不允许删除当前登录账号", HttpStatus.BAD_REQUEST),
+    CANNOT_DELETE_PRESET_ADMIN(4007, "不允许删除预置系统管理员账号", HttpStatus.BAD_REQUEST),
+    LAST_SYSTEM_ADMIN(4008, "至少需保留一名启用的系统管理员账号", HttpStatus.BAD_REQUEST),
 
     // 任务规划与执行错误 41xx
     TASK_NOT_FOUND(4101, "任务不存在", HttpStatus.NOT_FOUND),

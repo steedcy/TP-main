@@ -10,10 +10,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 /**
- * 对应5.1.1用户登录与预置角色权限 + 用户登录密码锁定功能补充
- * 统一提示"账号或密码错误"，不区分账号不存在/密码错误/账号停用/账号锁定（5.1.1业务规则、附录B 6.1.1节）
+ * 对应5.1.1用户登录与预置角色权限 + BL-013 / SRS V2.0.1 登录失败与锁定提示优化：
+ * 1. 账号不存在/已停用/已软删除：统一提示"账号或密码错误"；
+ * 2. 已存在有效账号第1～2次密码错误：返回剩余尝试次数倒计时；
+ * 3. 连续第3次密码错误触发锁定，以及锁定期间（即便输入正确密码）：明确提示账号已锁定，需管理员解锁。
  */
 @Service
 public class AuthService {
@@ -43,11 +46,14 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public LoginResponse login(LoginRequest request, String clientIp) {
-        User user = userMapper.findByUsername(request.getUsername()).orElse(null);
+        String normalizedUsername = request.getUsername() == null
+                ? ""
+                : request.getUsername().trim().toLowerCase(Locale.ROOT);
+        User user = userMapper.findByUsername(normalizedUsername).orElse(null);
 
-        if (user == null) {
-            // 账号不存在：不落库计数（无主体），但仍按统一提示拒绝，写操作记录
-            operationLogService.recordLogin(null, request.getUsername(), null, "FAILED", clientIp);
+        if (user == null || "DELETED".equals(user.getStatus())) {
+            // 账号不存在或已软删除：按统一提示拒绝，写操作记录
+            operationLogService.recordLogin(null, normalizedUsername, null, "FAILED", clientIp);
             throw new BusinessException(ErrorCode.LOGIN_FAILED);
         }
 
@@ -65,9 +71,12 @@ public class AuthService {
             operationLogService.recordLogin(user.getId(), user.getUsername(), user.getRole(), "FAILED", clientIp);
             if ("LOCKED".equals(user.getStatus())) {
                 operationLogService.recordAccountLocked(user, clientIp, user.getFailedLoginAttempts());
-                throw new BusinessException(ErrorCode.ACCOUNT_JUST_LOCKED);
+                throw new BusinessException(ErrorCode.ACCOUNT_JUST_LOCKED,
+                        "连续" + maxFailedAttempts + "次密码错误，账号已锁定，请联系系统管理员解锁");
             }
-            throw new BusinessException(ErrorCode.LOGIN_FAILED);
+            int remaining = Math.max(0, maxFailedAttempts - user.getFailedLoginAttempts());
+            throw new BusinessException(ErrorCode.LOGIN_FAILED,
+                    "密码错误，再输错 " + remaining + " 次账号将被锁定");
         }
 
         // 登录成功：失败计数清零
@@ -111,6 +120,7 @@ public class AuthService {
     @Transactional
     public void unlock(Long targetUserId, User operator) {
         User user = userMapper.findById(targetUserId)
+                .filter(u -> !"DELETED".equals(u.getStatus()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         if (!"LOCKED".equals(user.getStatus())) {
             throw new BusinessException(ErrorCode.USER_NOT_LOCKED);

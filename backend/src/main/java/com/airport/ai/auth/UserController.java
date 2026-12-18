@@ -4,6 +4,7 @@ import com.airport.ai.common.ApiResponse;
 import com.airport.ai.auth.dto.CreateUserRequest;
 import com.airport.ai.auth.dto.ResetPasswordRequest;
 import com.airport.ai.auth.dto.UpdateStatusRequest;
+import com.airport.ai.auth.dto.UpdateUserRequest;
 import com.airport.ai.common.PageResult;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -30,6 +31,17 @@ public class UserController {
     @PostMapping
     public ApiResponse<User> create(@Valid @RequestBody CreateUserRequest request) {
         return ApiResponse.ok(userService.create(request, currentUser.get()));
+    }
+
+    @PutMapping("/{userId}")
+    public ApiResponse<User> update(@PathVariable Long userId, @Valid @RequestBody UpdateUserRequest request) {
+        return ApiResponse.ok(userService.update(userId, request, currentUser.get()));
+    }
+
+    @DeleteMapping("/{userId}")
+    public ApiResponse<Void> delete(@PathVariable Long userId) {
+        userService.delete(userId, currentUser.get());
+        return ApiResponse.ok(null);
     }
 
     @GetMapping

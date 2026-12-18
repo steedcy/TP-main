@@ -22,7 +22,7 @@ request.interceptors.response.use(
     const status = error.response?.status
     const code = error.response?.data?.code
     if (error.config?.url === '/auth/login' && (status === 401 || status === 403)) {
-      message.error('账号或密码错误')
+      message.error(error.response?.data?.message || '账号或密码错误')
     } else if (status === 401) {
       // code=2001会话已过期(空闲30分钟失效，对应SRS_NF002)、2000未提供有效Token，两者统一跳转登录页。
       // 已经在登录页时不重复提示/跳转，避免退出登录后残留的轮询定时器持续弹窗刷屏

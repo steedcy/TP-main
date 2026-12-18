@@ -53,6 +53,7 @@ class AuthServiceLockoutAuditTest {
         String clientIp = TestSecurityFixtures.testIp(192, 0, 2, 9);
         BusinessException ex = assertThrows(BusinessException.class, () -> service.login(request(wrongSecret), clientIp));
         assertEquals(ErrorCode.ACCOUNT_JUST_LOCKED, ex.getErrorCode());
+        assertEquals("连续3次密码错误，账号已锁定，请联系系统管理员解锁", ex.getMessage());
         assertEquals("LOCKED", u.getStatus());
 
         ArgumentCaptor<OperationLog> logs = ArgumentCaptor.forClass(OperationLog.class);
@@ -75,7 +76,9 @@ class AuthServiceLockoutAuditTest {
 
         String wrongSecret = TestSecurityFixtures.randomWrongSecret();
         String clientIp = TestSecurityFixtures.testIp(192, 0, 2, 9);
-        assertThrows(BusinessException.class, () -> service.login(request(wrongSecret), clientIp));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.login(request(wrongSecret), clientIp));
+        assertEquals(ErrorCode.LOGIN_FAILED, ex.getErrorCode());
+        assertEquals("密码错误，再输错 2 次账号将被锁定", ex.getMessage());
 
         ArgumentCaptor<OperationLog> logs = ArgumentCaptor.forClass(OperationLog.class);
         verify(logMapper, times(1)).insert(logs.capture());

@@ -30,19 +30,32 @@
     </select>
 
     <select id="findByUsername" resultMap="UserResult">
-        SELECT <include refid="Columns"/> FROM users WHERE username = #{username}
+        SELECT <include refid="Columns"/> FROM users
+        WHERE LOWER(TRIM(username)) = LOWER(TRIM(#{username})) AND status &lt;&gt; 'DELETED'
     </select>
 
     <select id="existsByUsername" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM users WHERE username = #{username})
+        SELECT EXISTS(
+            SELECT 1 FROM users
+            WHERE LOWER(TRIM(username)) = LOWER(TRIM(#{username})) AND status &lt;&gt; 'DELETED'
+        )
     </select>
 
     <select id="findByStatusPaged" resultMap="UserResult">
-        SELECT <include refid="Columns"/> FROM users WHERE status = #{status} ORDER BY id
+        SELECT <include refid="Columns"/> FROM users
+        WHERE status = #{status} AND status &lt;&gt; 'DELETED'
+        ORDER BY id
     </select>
 
     <select id="findAllPaged" resultMap="UserResult">
-        SELECT <include refid="Columns"/> FROM users ORDER BY id
+        SELECT <include refid="Columns"/> FROM users
+        WHERE status &lt;&gt; 'DELETED'
+        ORDER BY id
+    </select>
+
+    <select id="countActiveByRole" resultType="int">
+        SELECT COUNT(1) FROM users
+        WHERE role = #{role} AND status = 'ACTIVE'
     </select>
 
     <insert id="insert" parameterType="com.airport.ai.auth.User" useGeneratedKeys="true" keyProperty="id">

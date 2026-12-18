@@ -14,7 +14,7 @@ public class User {
     /** SYSTEM_ADMIN / OPERATOR / CONFIG_ADMIN */
     private String role;
     private String contact;
-    /** ACTIVE / INACTIVE / LOCKED */
+    /** ACTIVE / INACTIVE / LOCKED / DELETED */
     private String status = "ACTIVE";
     private Integer failedLoginAttempts = 0;
     private LocalDateTime lockedAt;

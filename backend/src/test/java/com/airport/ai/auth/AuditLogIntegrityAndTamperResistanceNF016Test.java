@@ -432,7 +432,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         when(userMapper.findByUsername("ghost_user")).thenReturn(Optional.empty());
         when(userMapper.findById(10L)).thenReturn(Optional.of(userA));
 
-        // --- TC-002.S1: 不存在账号、停用账号、账号B错密均返回统一提示“账号或密码错误”，不建会话，不污染账号A计数 ---
+        // --- TC-002.S1 (BL-013 / SRS V2.0.1): 不存在账号与停用账号返回统一提示“账号或密码错误”；账号B第1次错密提示剩余次数，不建会话，不污染账号A计数 ---
         BusinessException exGhost = assertThrows(BusinessException.class,
                 () -> authService.login(loginReq("ghost_user", wrongGhost), ipGhost));
         assertEquals("账号或密码错误", exGhost.getMessage());
@@ -443,7 +443,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
 
         BusinessException exUserB = assertThrows(BusinessException.class,
                 () -> authService.login(loginReq("operator_b", wrongUserB), ipUserB));
-        assertEquals("账号或密码错误", exUserB.getMessage());
+        assertEquals("密码错误，再输错 2 次账号将被锁定", exUserB.getMessage());
 
         verify(sessionService, never()).createSession(anyLong());
         assertEquals(0, userA.getFailedLoginAttempts(), "其他账号失败不得污染账号A的失败计数");
@@ -451,11 +451,11 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         assertEquals(3, persistedLogs.size());
         assertTrue(persistedLogs.stream().allMatch(l -> "LOGIN".equals(l.getOperationType()) && "FAILED".equals(l.getOperationResult())));
 
-        // --- TC-002.S2: 账号A第1、2次错密不锁定；第3次错密立即锁定并写独立 ACCOUNT_LOCKED 审计；锁定后输入正确密码仍失败 ---
+        // --- TC-002.S2 (BL-013 / SRS V2.0.1): 账号A第1、2次错密不锁定并返回剩余次数；第3次错密立即锁定并提示已锁定；锁定后输入正确密码仍失败 ---
         for (int attempt = 1; attempt <= 2; attempt++) {
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> authService.login(loginReq("operator_a", wrongAttemptA12), ipLockAttempt));
-            assertEquals("账号或密码错误", ex.getMessage());
+            assertEquals("密码错误，再输错 " + (3 - attempt) + " 次账号将被锁定", ex.getMessage());
             assertEquals("ACTIVE", userA.getStatus(), "第" + attempt + "次失败不应提前锁定");
             assertEquals(attempt, userA.getFailedLoginAttempts());
         }
@@ -464,7 +464,7 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         // 第3次错密触发锁定
         BusinessException exLock = assertThrows(BusinessException.class,
                 () -> authService.login(loginReq("operator_a", wrongAttemptA3), ipLockAttempt));
-        assertEquals("账号或密码错误", exLock.getMessage());
+        assertEquals("连续3次密码错误，账号已锁定，请联系系统管理员解锁", exLock.getMessage());
         assertEquals("LOCKED", userA.getStatus());
         assertEquals(3, userA.getFailedLoginAttempts());
         assertNotNull(userA.getLockedAt());
@@ -482,10 +482,10 @@ class AuditLogIntegrityAndTamperResistanceNF016Test {
         assertEquals("ACTIVE", lockDetail.get("before").get("status").asText());
         assertEquals("LOCKED", lockDetail.get("after").get("status").asText());
 
-        // 锁定状态下即使输入正确密码仍被拒绝且不建会话
+        // 锁定状态下即使输入正确密码仍被拒绝并明确提示已锁定，不建会话（BL-013 / SRS V2.0.1）
         BusinessException exWhileLocked = assertThrows(BusinessException.class,
                 () -> authService.login(loginReq("operator_a", passA), ipWhileLocked));
-        assertEquals("账号或密码错误", exWhileLocked.getMessage());
+        assertEquals("账号已锁定，请联系系统管理员解锁", exWhileLocked.getMessage());
         verify(sessionService, never()).createSession(anyLong());
 
         // --- TC-002.S3: 管理员解锁账号A（记录 MANUAL_HANDLING 含 before/after），随后2次错密+1次正确登录清零计数，再1次错密不锁定 ---

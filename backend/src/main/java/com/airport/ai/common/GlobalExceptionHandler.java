@@ -167,6 +167,12 @@ public class GlobalExceptionHandler {
             org.springframework.dao.DataIntegrityViolationException.class
     })
     public ResponseEntity<ApiResponse<Void>> handleDataIntegrityViolation(Exception ex, HttpServletRequest req) {
+        if (com.airport.ai.auth.UserService.isUsernameUniqueViolation(ex)) {
+            ApiResponse<Void> resp = ApiResponse.error(ErrorCode.USERNAME_TAKEN.getCode(), ErrorCode.USERNAME_TAKEN.getMessage());
+            resp.setPath(req.getRequestURI());
+            resp.setMethod(req.getMethod());
+            return ResponseEntity.status(ErrorCode.USERNAME_TAKEN.getHttpStatus()).body(resp);
+        }
         log.warn("并发操作唯一键冲突或数据完整性约束异常: {} {} - {}",
                 sanitizeForLog(req.getMethod()),
                 sanitizeForLog(req.getRequestURI()),
