@@ -13,6 +13,8 @@ public class RiskRule {
     private String ruleContent;
     private String ruleVersion = "V1.0";
     private Boolean enabled = true;
+    private Boolean deleted = false;
+    private LocalDateTime deletedAt;
     private LocalDateTime createdAt = LocalDateTime.now();
     private LocalDateTime updatedAt = LocalDateTime.now();
     private String updatedBy;
@@ -27,6 +29,13 @@ public class RiskRule {
     public void setRuleVersion(String ruleVersion) { this.ruleVersion = ruleVersion; }
     public Boolean getEnabled() { return enabled; }
     public void setEnabled(Boolean enabled) { this.enabled = enabled; }
+    public Boolean getDeleted() { return deleted; }
+    public void setDeleted(Boolean deleted) { this.deleted = deleted; }
+    public LocalDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
+    public boolean isPreset() {
+        return ruleCode != null && RiskRuleSetVersion.SEEDED_RULE_CODES.contains(ruleCode);
+    }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

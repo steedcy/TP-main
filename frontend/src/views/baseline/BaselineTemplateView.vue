@@ -32,7 +32,10 @@
             <a-tooltip v-if="record.isPreset" title="预置任务族模板不可删除">
               <a-button size="small" danger disabled>删除</a-button>
             </a-tooltip>
-            <a-popconfirm v-else title="确认删除该模板？" @confirm="handleDelete(record)">
+            <a-tooltip v-else-if="record.templateStatus === 'ENABLED'" title="已启用模板不可直接删除，请先停用">
+              <a-button size="small" danger disabled>删除</a-button>
+            </a-tooltip>
+            <a-popconfirm v-else title="确认删除该模板？已被试运行或任务方案引用的模板不可删除。" @confirm="handleDelete(record)">
               <a-button size="small" danger>删除</a-button>
             </a-popconfirm>
           </a-space>
@@ -221,7 +224,7 @@
             </a-timeline-item>
           </a-timeline>
           <a-button v-if="dryRunResult.result === 'RUNNING'" danger style="margin-top: 12px" @click="handleCancelDryRun">取消试运行</a-button>
-          <a-button v-else style="margin-top: 12px" @click="dryRunResult = null">重新试运行</a-button>
+          <a-button v-else-if="dryRunResult.result !== 'SUCCESS'" style="margin-top: 12px" @click="dryRunResult = null">重新试运行</a-button>
         </template>
       </template>
     </a-modal>

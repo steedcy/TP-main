@@ -90,12 +90,18 @@ public enum ErrorCode {
     TEMPLATE_PARAM_MAPPING_INVALID(4407, "参数映射引用未定义变量或必填参数无来源", HttpStatus.BAD_REQUEST),
     DRY_RUN_DEVICE_MISMATCH(4408, "模拟设备未选择或能力不匹配", HttpStatus.BAD_REQUEST),
     BASELINE_TEMPLATE_NOT_FOUND(4409, "基线模板不存在", HttpStatus.NOT_FOUND),
+    TEMPLATE_NOT_DRAFT(4410, "仅草稿状态的模板可试运行，请先编辑模板生成新版本", HttpStatus.BAD_REQUEST),
+    TEMPLATE_IN_USE(4411, "该模板已被试运行或任务方案引用，为保障历史追溯不可删除，请使用停用功能", HttpStatus.CONFLICT),
+    ENABLED_TEMPLATE_CANNOT_DELETE(4412, "已启用模板不可直接删除，请先停用", HttpStatus.BAD_REQUEST),
 
     // 风险规则错误 45xx
     RISK_RULE_CODE_TAKEN(4501, "规则编号已存在", HttpStatus.CONFLICT),
     SUPERVISION_SERVICE_UNAVAILABLE(4502, "监督服务不可用或判定超时", HttpStatus.SERVICE_UNAVAILABLE),
     SUPERVISION_UNDETERMINED(4503, "监督智能体输出无法确定", HttpStatus.OK),
     RISK_RULE_NOT_FOUND(4504, "风险规则不存在", HttpStatus.NOT_FOUND),
+    PRESET_RISK_RULE_CANNOT_DELETE(4505, "预置风险规则不可删除", HttpStatus.BAD_REQUEST),
+    ENABLED_RISK_RULE_CANNOT_DELETE(4506, "请先停用该规则后再删除", HttpStatus.BAD_REQUEST),
+    RISK_RULE_VERSION_NOT_FOUND(4507, "风险规则历史版本不存在", HttpStatus.NOT_FOUND),
 
     // 任务定义错误 46xx（对应5.6.1旅客服务任务定义管理）
     TASK_DEFINITION_NOT_FOUND(4601, "任务定义不存在", HttpStatus.NOT_FOUND),
@@ -107,6 +113,7 @@ public enum ErrorCode {
     // 并发与事务冲突 47xx（对应SRS_NF010/TC-090高频并发保护）
     DATA_CONCURRENCY_CONFLICT(4701, "数据库操作并发竞争冲突，请稍后重试", HttpStatus.CONFLICT),
     DUPLICATE_KEY_CONFLICT(4702, "数据并发冲突或唯一标识已存在，请勿重复提交", HttpStatus.CONFLICT),
+    FOREIGN_KEY_CONSTRAINT_VIOLATION(4703, "数据已被关联引用，无法删除或修改", HttpStatus.CONFLICT),
 
     // 外部依赖错误 5xxx
     PLANNING_MODEL_CALL_FAILED(5001, "规划模型服务调用失败", HttpStatus.INTERNAL_SERVER_ERROR),

@@ -12,7 +12,9 @@ import com.airport.ai.device.DeviceCapabilityMapper;
 import com.airport.ai.devicetype.dto.ParamDefinition;
 import com.airport.ai.taskdef.TaskDefinitionService;
 import com.airport.ai.task.MotionSafetyGuard;
+import com.airport.ai.task.PlanVersionMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,15 +35,26 @@ public class BaselineTemplateService {
     private final DeviceCapabilityMapper deviceCapabilityMapper;
     private final OperationLogService operationLogService;
     private final TaskDefinitionService taskDefinitionService;
+    private final PlanVersionMapper planVersionMapper;
 
     public BaselineTemplateService(BaselineTemplateMapper mapper,
                                     DeviceCapabilityMapper deviceCapabilityMapper,
                                     OperationLogService operationLogService,
                                     TaskDefinitionService taskDefinitionService) {
+        this(mapper, deviceCapabilityMapper, operationLogService, taskDefinitionService, null);
+    }
+
+    @Autowired
+    public BaselineTemplateService(BaselineTemplateMapper mapper,
+                                    DeviceCapabilityMapper deviceCapabilityMapper,
+                                    OperationLogService operationLogService,
+                                    TaskDefinitionService taskDefinitionService,
+                                    PlanVersionMapper planVersionMapper) {
         this.mapper = mapper;
         this.deviceCapabilityMapper = deviceCapabilityMapper;
         this.operationLogService = operationLogService;
         this.taskDefinitionService = taskDefinitionService;
+        this.planVersionMapper = planVersionMapper;
     }
 
     public List<BaselineTemplate> listAll() {
@@ -295,6 +308,12 @@ public class BaselineTemplateService {
         BaselineTemplate template = get(templateId);
         if (Boolean.TRUE.equals(template.getIsPreset())) {
             throw new BusinessException(ErrorCode.PRESET_TEMPLATE_CANNOT_DELETE);
+        }
+        if ("ENABLED".equals(template.getTemplateStatus())) {
+            throw new BusinessException(ErrorCode.ENABLED_TEMPLATE_CANNOT_DELETE);
+        }
+        if (planVersionMapper != null && planVersionMapper.countByBaselineTemplateId(template.getId()) > 0) {
+            throw new BusinessException(ErrorCode.TEMPLATE_IN_USE);
         }
         Map<String, Object> before = templateSummary(template);
         mapper.deleteById(template.getId());

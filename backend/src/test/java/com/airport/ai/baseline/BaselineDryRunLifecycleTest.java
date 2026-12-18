@@ -36,7 +36,7 @@ class BaselineDryRunLifecycleTest {
         var tasks=mock(TaskMapper.class);var plans=mock(PlanVersionMapper.class);var templates=mock(BaselineTemplateMapper.class);
         var task=new Task();task.setIsDryRun(true);task.setCurrentPlanVersionId(2L);when(tasks.findById(1L)).thenReturn(Optional.of(task));
         var plan=new PlanVersion();plan.setBaselineTemplateId(3L);plan.setSnapshotId("V1.2");when(plans.findById(2L)).thenReturn(Optional.of(plan));
-        var template=new BaselineTemplate();template.setTemplateName("tpl-A");template.setTemplateVersion("V1.2");template.setTemplateStatus("DRY_RUN_PASSED");
+        var template=new BaselineTemplate();template.setTemplateName("tpl-A");template.setTemplateVersion("V1.2");template.setTemplateStatus("DRAFT");
         when(templates.findById(3L)).thenReturn(Optional.of(template));
         var audit=mock(com.airport.ai.auth.OperationLogService.class);var events=mock(TaskEventService.class);
         var lifecycle=new BaselineDryRunLifecycle(tasks,plans,templates,mock(TaskStepAssignmentMapper.class),mock(DeviceAgentMapper.class),mock(DeviceAgentMessagingService.class),events);
@@ -52,6 +52,31 @@ class BaselineDryRunLifecycleTest {
         assertEquals("CANCELLED",detail.getValue().get("result"));
     }
     @Test void auditIsOptionalSoExistingWiringStillWorks() { verifyVersion("V1.2",true); }
+    // JSAICCSKCX-157：试运行期间模板被停用后，在途回调不得覆盖为 DRY_RUN_PASSED 或 DRAFT
+    @Test void disabledTemplateDuringDryRunCannotBeOverwritten() {
+        for (boolean success : new boolean[]{true, false}) {
+            var tasks=mock(TaskMapper.class);var plans=mock(PlanVersionMapper.class);var templates=mock(BaselineTemplateMapper.class);
+            var task=new Task();task.setIsDryRun(true);task.setCurrentPlanVersionId(2L);when(tasks.findById(1L)).thenReturn(Optional.of(task));
+            var plan=new PlanVersion();plan.setBaselineTemplateId(3L);plan.setSnapshotId("V1.2");when(plans.findById(2L)).thenReturn(Optional.of(plan));
+            var template=new BaselineTemplate();template.setTemplateVersion("V1.2");template.setTemplateStatus("DISABLED");
+            when(templates.findById(3L)).thenReturn(Optional.of(template));
+            var lifecycle=new BaselineDryRunLifecycle(tasks,plans,templates,mock(TaskStepAssignmentMapper.class),mock(DeviceAgentMapper.class),mock(DeviceAgentMessagingService.class),mock(TaskEventService.class));
+            lifecycle.finish(1L,success,"late callback");
+            assertEquals("DISABLED",template.getTemplateStatus());
+            verify(templates,never()).update(template);
+        }
+    }
+    @Test void nonDraftTemplateCannotBeOverwrittenOnCancel() {
+        var tasks=mock(TaskMapper.class);var plans=mock(PlanVersionMapper.class);var templates=mock(BaselineTemplateMapper.class);
+        var task=new Task();task.setIsDryRun(true);task.setCurrentPlanVersionId(2L);when(tasks.findById(1L)).thenReturn(Optional.of(task));
+        var plan=new PlanVersion();plan.setBaselineTemplateId(3L);plan.setSnapshotId("V1.2");when(plans.findById(2L)).thenReturn(Optional.of(plan));
+        var template=new BaselineTemplate();template.setTemplateVersion("V1.2");template.setTemplateStatus("DRY_RUN_PASSED");
+        when(templates.findById(3L)).thenReturn(Optional.of(template));
+        var lifecycle=new BaselineDryRunLifecycle(tasks,plans,templates,mock(TaskStepAssignmentMapper.class),mock(DeviceAgentMapper.class),mock(DeviceAgentMessagingService.class),mock(TaskEventService.class));
+        lifecycle.finish(1L,false,"late cancel",true);
+        assertEquals("DRY_RUN_PASSED",template.getTemplateStatus());
+        verify(templates,never()).update(template);
+    }
     private void verifyVersion(String version, boolean shouldPass) {
         var tasks=mock(TaskMapper.class);var plans=mock(PlanVersionMapper.class);var templates=mock(BaselineTemplateMapper.class);
         var task=new Task();task.setIsDryRun(true);task.setCurrentPlanVersionId(2L);when(tasks.findById(1L)).thenReturn(Optional.of(task));

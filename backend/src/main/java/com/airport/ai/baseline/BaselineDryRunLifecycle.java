@@ -48,7 +48,8 @@ public class BaselineDryRunLifecycle {
         }
         PlanVersion plan=plans.findById(task.getCurrentPlanVersionId()).orElseThrow();
         templates.findById(plan.getBaselineTemplateId()).ifPresent(template -> {
-            if (java.util.Objects.equals(template.getTemplateVersion(), plan.getSnapshotId())) {
+            if (java.util.Objects.equals(template.getTemplateVersion(), plan.getSnapshotId())
+                    && "DRAFT".equals(template.getTemplateStatus())) {
                 template.setTemplateStatus(success ? "DRY_RUN_PASSED" : "DRAFT");
                 template.setUpdatedAt(LocalDateTime.now());
                 if (success) {

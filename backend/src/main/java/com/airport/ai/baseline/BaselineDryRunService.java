@@ -70,8 +70,8 @@ public class BaselineDryRunService {
     }
 
     /**
-     * 对应业务规则1：只有静态校验通过的草稿方可试运行（DRAFT/DRY_RUN_PASSED均可重新试运行，
-     * ENABLED/DISABLED不可直接试运行——已启用模板需先编辑产生新版本草稿才能再次试运行）。
+     * 对应业务规则1：只有静态校验通过的草稿方可试运行（严格白名单：仅 DRAFT 可试运行，
+     * DRY_RUN_PASSED/ENABLED/DISABLED 均不可直接试运行——需先编辑产生新版本草稿才能再次试运行）。
      * 业务规则2：每个步骤须选择具备对应能力的模拟设备，未选择或能力不匹配时拒绝执行。
      * 业务规则7：试运行同样受五步限制（模板保存时已校验，此处按模板当前steps执行即受限）与运动安全边界约束
      * （步骤完成条件为业务语义描述，不含运动安全控制字段，由静态校验环节保证，本执行器不下发任何控制指令）。
@@ -81,8 +81,8 @@ public class BaselineDryRunService {
     public DryRunResultView dryRun(Long templateId, DryRunRequest request, User operator) {
         BaselineTemplate template = templateMapper.findById(templateId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BASELINE_TEMPLATE_NOT_FOUND));
-        if ("ENABLED".equals(template.getTemplateStatus()) || "DISABLED".equals(template.getTemplateStatus())) {
-            throw new BusinessException(ErrorCode.TEMPLATE_NOT_DRY_RUN_PASSED, "仅草稿状态的模板可试运行，请先编辑模板生成新版本");
+        if (!"DRAFT".equals(template.getTemplateStatus())) {
+            throw new BusinessException(ErrorCode.TEMPLATE_NOT_DRAFT);
         }
 
         List<Map<String, Object>> steps = fromJson(template.getSteps());

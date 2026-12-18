@@ -45,6 +45,10 @@
         SELECT COUNT(*) FROM plan_versions WHERE task_id = #{taskId}
     </select>
 
+    <select id="countByBaselineTemplateId" resultType="long">
+        SELECT COUNT(*) FROM plan_versions WHERE baseline_template_id = #{baselineTemplateId}
+    </select>
+
     <insert id="insert" parameterType="com.airport.ai.task.PlanVersion" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO plan_versions (task_id, version_no, source, baseline_template_id, snapshot_id, plan_steps,
                                     structure_check_result, capability_check_result, constraint_check_result,

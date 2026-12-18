@@ -46,6 +46,8 @@ public class RiskAssessmentService {
     private com.airport.ai.task.TerminalMapMapper terminalMapMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.airport.ai.task.TaskMapper taskMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RiskRuleVersionMapper riskRuleVersionMapper;
 
     /**
      * 隔离测试用故障注入（默认关闭，仅隔离后端通过app.risk.fault-injection.mode开启）：
@@ -88,7 +90,13 @@ public class RiskAssessmentService {
         List<RiskRule> enabledRules = riskRuleMapper.findByEnabled(true);
         Set<String> enabledCodes = enabledRules.stream().map(RiskRule::getRuleCode).collect(Collectors.toSet());
         List<RiskRule> allRules = riskRuleMapper.findAll();
-        String ruleSetVersion = RiskRuleSetVersion.of(allRules == null || allRules.isEmpty() ? enabledRules : allRules);
+        String ruleSetVersion = null;
+        if (riskRuleVersionMapper != null) {
+            ruleSetVersion = riskRuleVersionMapper.findCurrentRuleSetVersion();
+        }
+        if (ruleSetVersion == null || ruleSetVersion.isBlank()) {
+            ruleSetVersion = RiskRuleSetVersion.of(allRules == null || allRules.isEmpty() ? enabledRules : allRules);
+        }
         // SRS_F014.R01：每个通过校验的计划都输出置信度；置信度只作参考，不改变确定性规则命中结论（R07）
         BigDecimal confidence = planVersion.getConfidence();
 

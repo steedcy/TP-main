@@ -173,7 +173,22 @@ public class GlobalExceptionHandler {
             resp.setMethod(req.getMethod());
             return ResponseEntity.status(ErrorCode.USERNAME_TAKEN.getHttpStatus()).body(resp);
         }
-        log.warn("并发操作唯一键冲突或数据完整性约束异常: {} {} - {}",
+        String sqlState = extractSqlState(ex);
+        if ("23503".equals(sqlState) || isForeignKeyViolationMessage(ex)) {
+            log.warn("外键约束冲突，数据已被关联引用: {} {} - {}",
+                    sanitizeForLog(req.getMethod()),
+                    sanitizeForLog(req.getRequestURI()),
+                    sanitizeForLog(ex.getMessage()));
+            ApiResponse<Void> resp = ApiResponse.error(ErrorCode.FOREIGN_KEY_CONSTRAINT_VIOLATION.getCode(),
+                    ErrorCode.FOREIGN_KEY_CONSTRAINT_VIOLATION.getMessage());
+            resp.setPath(req.getRequestURI());
+            resp.setMethod(req.getMethod());
+            return ResponseEntity.status(ErrorCode.FOREIGN_KEY_CONSTRAINT_VIOLATION.getHttpStatus()).body(resp);
+        }
+        boolean isUniqueViolation = ex instanceof org.springframework.dao.DuplicateKeyException
+                || "23505".equals(sqlState);
+        log.warn("{} {} {} - {}",
+                isUniqueViolation ? "唯一键冲突:" : "数据完整性约束异常:",
                 sanitizeForLog(req.getMethod()),
                 sanitizeForLog(req.getRequestURI()),
                 sanitizeForLog(ex.getMessage()));
@@ -182,6 +197,29 @@ public class GlobalExceptionHandler {
         resp.setPath(req.getRequestURI());
         resp.setMethod(req.getMethod());
         return ResponseEntity.status(ErrorCode.DUPLICATE_KEY_CONFLICT.getHttpStatus()).body(resp);
+    }
+
+    private static String extractSqlState(Throwable ex) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (cur instanceof java.sql.SQLException sqlEx && sqlEx.getSQLState() != null) {
+                return sqlEx.getSQLState();
+            }
+            cur = cur.getCause();
+        }
+        return null;
+    }
+
+    private static boolean isForeignKeyViolationMessage(Throwable ex) {
+        Throwable cur = ex;
+        while (cur != null) {
+            String msg = cur.getMessage();
+            if (msg != null && msg.toLowerCase(java.util.Locale.ROOT).contains("foreign key constraint")) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     @ExceptionHandler(Exception.class)

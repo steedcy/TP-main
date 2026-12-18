@@ -11,6 +11,7 @@ public interface PlanVersionMapper {
     List<PlanVersion> findByTaskIdOrderByVersionNoAsc(Long taskId);
     Optional<PlanVersion> findByTaskIdAndVersionNo(Long taskId, Integer versionNo);
     long countByTaskId(Long taskId);
+    long countByBaselineTemplateId(Long baselineTemplateId);
     int insert(PlanVersion planVersion);
     int update(PlanVersion planVersion);
     int updatePlanSteps(@org.apache.ibatis.annotations.Param("id") Long id, @org.apache.ibatis.annotations.Param("planSteps") String planSteps);

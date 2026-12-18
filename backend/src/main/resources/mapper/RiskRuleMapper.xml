@@ -8,23 +8,25 @@
         <result column="rule_content" property="ruleContent"/>
         <result column="rule_version" property="ruleVersion"/>
         <result column="enabled" property="enabled"/>
+        <result column="deleted" property="deleted"/>
+        <result column="deleted_at" property="deletedAt"/>
         <result column="created_at" property="createdAt"/>
         <result column="updated_at" property="updatedAt"/>
         <result column="updated_by" property="updatedBy"/>
     </resultMap>
 
-    <sql id="Columns">id, rule_code, rule_content, rule_version, enabled, created_at, updated_at, updated_by</sql>
+    <sql id="Columns">id, rule_code, rule_content, rule_version, enabled, deleted, deleted_at, created_at, updated_at, updated_by</sql>
 
     <select id="findAll" resultMap="RiskRuleResult">
-        SELECT <include refid="Columns"/> FROM risk_rules ORDER BY id
+        SELECT <include refid="Columns"/> FROM risk_rules WHERE deleted = FALSE ORDER BY id
     </select>
 
     <select id="findByEnabled" resultMap="RiskRuleResult">
-        SELECT <include refid="Columns"/> FROM risk_rules WHERE enabled = #{enabled} ORDER BY id
+        SELECT <include refid="Columns"/> FROM risk_rules WHERE enabled = #{enabled} AND deleted = FALSE ORDER BY id
     </select>
 
     <select id="findByRuleCode" resultMap="RiskRuleResult">
-        SELECT <include refid="Columns"/> FROM risk_rules WHERE rule_code = #{ruleCode}
+        SELECT <include refid="Columns"/> FROM risk_rules WHERE rule_code = #{ruleCode} AND deleted = FALSE
     </select>
 
     <select id="existsByRuleCode" resultType="boolean">
@@ -32,8 +34,8 @@
     </select>
 
     <insert id="insert" parameterType="com.airport.ai.risk.RiskRule" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO risk_rules (rule_code, rule_content, rule_version, enabled, created_at, updated_at, updated_by)
-        VALUES (#{ruleCode}, #{ruleContent}, #{ruleVersion}, #{enabled}, #{createdAt}, #{updatedAt}, #{updatedBy})
+        INSERT INTO risk_rules (rule_code, rule_content, rule_version, enabled, deleted, deleted_at, created_at, updated_at, updated_by)
+        VALUES (#{ruleCode}, #{ruleContent}, #{ruleVersion}, #{enabled}, COALESCE(#{deleted}, FALSE), #{deletedAt}, #{createdAt}, #{updatedAt}, #{updatedBy})
     </insert>
 
     <update id="update" parameterType="com.airport.ai.risk.RiskRule">
@@ -41,9 +43,20 @@
             rule_content = #{ruleContent},
             rule_version = #{ruleVersion},
             enabled = #{enabled},
+            deleted = COALESCE(#{deleted}, FALSE),
+            deleted_at = #{deletedAt},
             updated_at = #{updatedAt},
             updated_by = #{updatedBy}
         WHERE id = #{id}
+    </update>
+
+    <update id="softDelete">
+        UPDATE risk_rules SET
+            deleted = TRUE,
+            deleted_at = #{deletedAt},
+            updated_at = #{deletedAt},
+            updated_by = #{updatedBy}
+        WHERE rule_code = #{ruleCode} AND deleted = FALSE
     </update>
 
 </mapper>
