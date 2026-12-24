@@ -15,12 +15,18 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsProcessor;
+import org.springframework.web.cors.CorsUtils;
+import org.springframework.web.cors.DefaultCorsProcessor;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -31,14 +37,20 @@ import java.util.Map;
 @Component
 public class CorsOriginSecurityFilter extends OncePerRequestFilter {
 
-    private static final String ALLOWED_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
-    private static final String ALLOWED_HEADERS = "Authorization, Content-Type, X-Device-Token, X-Requested-With, Accept, Origin";
-    private static final String MAX_AGE_SECONDS = "3600";
+    private static final List<String> ALLOWED_METHODS_LIST = List.of(
+            "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
+    );
+    private static final List<String> ALLOWED_HEADERS_LIST = List.of(
+            "Authorization", "Content-Type", "X-Device-Token", "X-Requested-With", "Accept", "Origin"
+    );
+    private static final long MAX_AGE_SECONDS = 3600L;
 
     private final ObjectMapper objectMapper;
     private final OperationLogService operationLogService;
     private final Map<String, String> allowedOrigins;
     private final boolean allowLocalhostPatterns;
+    private final CorsProcessor corsProcessor;
+    private final CorsConfiguration corsConfiguration;
 
     @Autowired
     public CorsOriginSecurityFilter(
@@ -50,6 +62,27 @@ public class CorsOriginSecurityFilter extends OncePerRequestFilter {
         this.operationLogService = operationLogService;
         this.allowedOrigins = parseAllowedOrigins(allowedOriginsConfig);
         this.allowLocalhostPatterns = allowLocalhostPatterns;
+        this.corsProcessor = new DefaultCorsProcessor();
+        this.corsConfiguration = buildCorsConfiguration(this.allowedOrigins, allowLocalhostPatterns);
+    }
+
+    private static CorsConfiguration buildCorsConfiguration(Map<String, String> allowedOrigins, boolean allowLocalhostPatterns) {
+        CorsConfiguration config = new CorsConfiguration();
+        List<String> originPatterns = new ArrayList<>(allowedOrigins.values());
+        if (allowLocalhostPatterns) {
+            originPatterns.add("http://localhost:[*]");
+            originPatterns.add("https://localhost:[*]");
+            originPatterns.add("http://127.0.0.1:[*]");
+            originPatterns.add("https://127.0.0.1:[*]");
+            originPatterns.add("http://[::1]:[*]");
+            originPatterns.add("https://[::1]:[*]");
+        }
+        config.setAllowedOriginPatterns(originPatterns);
+        config.setAllowedMethods(ALLOWED_METHODS_LIST);
+        config.setAllowedHeaders(ALLOWED_HEADERS_LIST);
+        config.setAllowCredentials(true);
+        config.setMaxAge(MAX_AGE_SECONDS);
+        return config;
     }
 
     public CorsOriginSecurityFilter(ObjectMapper objectMapper, OperationLogService operationLogService) {
@@ -91,8 +124,7 @@ public class CorsOriginSecurityFilter extends OncePerRequestFilter {
             return;
         }
 
-        String resolvedOrigin = resolveAllowedOrigin(origin, request);
-        if (resolvedOrigin == null) {
+        if (!isAllowedOrigin(origin, request)) {
             recordDeniedOriginIfPossible(request);
             HttpSecurityResponseWriter.writeErrorJson(
                     objectMapper,
@@ -105,15 +137,12 @@ public class CorsOriginSecurityFilter extends OncePerRequestFilter {
             return;
         }
 
-        response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, resolvedOrigin);
-        response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
-        response.addHeader(HttpHeaders.VARY, HttpHeaders.ORIGIN);
-
-        if (HttpMethod.OPTIONS.matches(request.getMethod())) {
-            response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, ALLOWED_METHODS);
-            response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, ALLOWED_HEADERS);
-            response.setHeader(HttpHeaders.ACCESS_CONTROL_MAX_AGE, MAX_AGE_SECONDS);
-            response.setStatus(HttpServletResponse.SC_OK);
+        // 交由 Spring 标准 DefaultCorsProcessor 统一写入 CORS 响应头，避免业务代码直接将请求头派生值写入 response.setHeader（CWE-113）
+        corsProcessor.processRequest(corsConfiguration, request, response);
+        if (CorsUtils.isPreFlightRequest(request) || HttpMethod.OPTIONS.matches(request.getMethod())) {
+            if (response.getStatus() < HttpServletResponse.SC_BAD_REQUEST) {
+                response.setStatus(HttpServletResponse.SC_OK);
+            }
             return;
         }
 
