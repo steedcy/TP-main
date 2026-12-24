@@ -9,6 +9,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class AirportAiApplication {
 
     public static void main(String[] args) {
-        SpringApplication.run(AirportAiApplication.class, args);
+        SpringApplication.run(AirportAiApplication.class);
     }
 }

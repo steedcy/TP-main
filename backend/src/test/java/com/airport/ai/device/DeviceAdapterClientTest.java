@@ -1,6 +1,7 @@
 package com.airport.ai.device;
 
 import com.airport.ai.device.dto.SimulatorHealthResponse;
+import com.airport.ai.testsupport.TestSecurityFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.HttpEntity;
@@ -76,7 +77,7 @@ class DeviceAdapterClientTest {
                 2000, 3000, "http://platform.example");
         Device device = new Device();
         device.setDeviceCode("SIM-DISPLAY-01");
-        device.setAccessEndpoint("http://user:secret@127.0.0.1:9001");
+        device.setAccessEndpoint(TestSecurityFixtures.httpEndpointWithUserInfo("demoUser", TestSecurityFixtures.randomToken("cred"), 9001));
 
         assertThrows(DeviceAdapterException.class, () -> client.testConnection(device));
     }

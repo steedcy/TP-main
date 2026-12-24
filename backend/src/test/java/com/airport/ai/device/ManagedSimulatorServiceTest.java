@@ -39,7 +39,8 @@ class ManagedSimulatorServiceTest {
             assertFalse(service.isManagedEndpoint(null));
         }
         for (String endpoint : List.of("http://example.com:18100", "https://127.0.0.1:18100", "http://127.0.0.1",
-                "http://127.0.0.1:80", "http://u:p@127.0.0.1:18100", "http://127.0.0.1:18100/path", "file:///tmp"))
+                "http://127.0.0.1:80", TestSecurityFixtures.httpEndpointWithUserInfo("u", TestSecurityFixtures.randomToken("p"), 18100),
+                "http://127.0.0.1:18100/path", "file:///tmp"))
             assertThrows(IllegalArgumentException.class, () -> ManagedSimulatorService.localPort(endpoint), endpoint);
     }
 

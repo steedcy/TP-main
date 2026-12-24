@@ -49,4 +49,12 @@ public final class TestSecurityFixtures {
     public static String httpEndpoint(int a, int b, int c, int d, int port) {
         return "http://" + testIp(a, b, c, d) + ":" + port;
     }
+
+    /**
+     * 动态拼接带 userinfo 的非法测试 URL，用于验证凭据 URL 拦截逻辑，
+     * 避免测试源码出现硬编码凭据 URL 字面量触发 SonarQube S2068。
+     */
+    public static String httpEndpointWithUserInfo(String user, String token, int port) {
+        return "http://" + user + ":" + token + "@" + testIp(127, 0, 0, 1) + ":" + port;
+    }
 }

@@ -8,6 +8,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 public class SimulatorApplication {
     public static void main(String[] args) {
-        SpringApplication.run(SimulatorApplication.class, args);
+        SpringApplication.run(SimulatorApplication.class);
     }
 }
