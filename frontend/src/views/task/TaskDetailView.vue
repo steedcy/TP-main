@@ -46,8 +46,12 @@
                    bordered
                    style="margin-bottom: 10px" />
           <a-empty v-else description="暂无参与规划的代理" style="margin: 8px 0" />
-          <p v-if="formatFailedAgentCodes(snap.failedAgentCodes).length">
-            <b>查询失败的代理：</b>{{ formatFailedAgentCodes(snap.failedAgentCodes).join('，') }}
+          <p data-testid="snapshot-failed-agents">
+            <b>查询失败的代理：</b>
+            <span v-if="formatFailedAgentCodes(snap.failedAgentCodes).length" style="color: #cf1322">
+              {{ formatFailedAgentCodes(snap.failedAgentCodes).join('，') }}
+            </span>
+            <span v-else style="color: #8c8c8c">无</span>
           </p>
         </a-collapse-panel>
       </a-collapse>
@@ -76,7 +80,7 @@
             <template #description>
               <ul>
                 <li v-for="(err, i) in pv.validationErrors" :key="i">
-                  [{{ err.errorType }}] 步骤{{ err.stepSeq ?? '—' }}：{{ replaceCapabilityCodesInText(err.description) }}（{{ err.reasonCode }}）
+                  [{{ formatValidationErrorType(err.errorType) }}] 步骤{{ err.stepSeq ?? '—' }}：{{ replaceCapabilityCodesInText(err.description) }}（{{ formatValidationReasonCode(err.reasonCode) }}）
                 </li>
               </ul>
             </template>
@@ -827,6 +831,7 @@ const snapshotAgentColumns = [
   { title: '设备类型', dataIndex: 'deviceTypeText', width: 140 },
   { title: '在线状态', dataIndex: 'onlineStatusText', width: 90 },
   { title: '负载', dataIndex: 'workloadText', width: 80 },
+  { title: '可用时间', dataIndex: 'availableTimeText', width: 155 },
   { title: '位置', dataIndex: 'locationText', width: 140 },
   { title: '具备能力', dataIndex: 'capabilitiesText' }
 ]
@@ -842,11 +847,15 @@ function formatSnapshotAgents(agents) {
     const onlineStatusText = agent.onlineStatus === 'ONLINE' ? '在线' : (agent.onlineStatus || '—')
     const workloadMap = { IDLE: '空闲', BUSY: '忙碌', EXECUTING: '执行中' }
     const workloadText = workloadMap[agent.workload] || agent.workload || '—'
+    const availableTimeText = agent.availableUntil
+      ? (agent.workload === 'IDLE' ? `立即可用（${formatDateTime(agent.availableUntil)}）` : formatDateTime(agent.availableUntil))
+      : (agent.workload === 'IDLE' ? '立即可用' : '—')
     return {
       ...agent,
       deviceTypeText: agent.simulatedDeviceType || agent.deviceTypeCode || '—',
       onlineStatusText,
       workloadText,
+      availableTimeText,
       locationText: locationText || '—',
       capabilities: caps,
       capabilitiesText: caps.length ? caps.join('、') : '—',
@@ -855,6 +864,41 @@ function formatSnapshotAgents(agents) {
         : agent.capabilitySchemas
     }
   })
+}
+const VALIDATION_ERROR_TYPE_LABELS = {
+  STRUCTURAL: '结构校验',
+  STRUCTURE: '结构校验',
+  CAPABILITY: '能力校验',
+  CONSTRAINT: '约束校验'
+}
+const VALIDATION_REASON_CODE_LABELS = {
+  ERR_BAGGAGE_BRANCH_ORDER: '行李测量分支步骤顺序不合法',
+  ERR_CAPABILITY_GAP: '所需设备能力缺失',
+  ERR_CAPABILITY_NOT_IN_TASK_DEFINITION: '能力超出任务定义允许范围',
+  ERR_CAPABILITY_PARAMETER_INVALID: '能力输入参数缺失或不合法',
+  ERR_COMPLETION_CONDITION_CONFLICT: '步骤完成条件冲突或缺失',
+  ERR_CROSS_ZONE_FIXED_DEVICE: '固定设备不可跨隔离区提供服务',
+  ERR_CROSS_ZONE_UNREACHABLE: '跨隔离区路径不可达',
+  ERR_LOCATION_OUT_OF_MAP: '目标坐标超出室内地图有效范围',
+  ERR_MAX_DISTANCE_EXCEEDED: '超出设备最大服务距离限制',
+  ERR_MOTION_SAFETY_FIELD: '包含禁止下发的运动安全控制字段',
+  ERR_NO_ONLINE_CANDIDATE: '无在线空闲候选设备代理',
+  ERR_REQUIRED_CHANNEL_MISSING: '缺少任务必需的发布或通知渠道',
+  ERR_RESOURCE_CONFLICT: '设备资源冲突',
+  ERR_STEP_DEPENDENCY_ORDER: '步骤前置依赖顺序不合法',
+  ERR_STEP_DUPLICATE_SEQ: '步骤序号重复',
+  ERR_STEP_FIELD_MISSING: '步骤必填字段缺失',
+  ERR_STEP_LIMIT_EXCEEDED: '可执行步骤数超过 5 步上限',
+  ERR_STEP_LOOP_DETECTED: '检测到步骤循环依赖',
+  ERR_TASK_DEFINITION_CONSTRAINT: '不满足旅客服务任务定义约束'
+}
+function formatValidationErrorType(errorType) {
+  return VALIDATION_ERROR_TYPE_LABELS[errorType] || errorType || '校验异常'
+}
+function formatValidationReasonCode(code) {
+  if (!code) return '未知原因'
+  const zh = VALIDATION_REASON_CODE_LABELS[code]
+  return zh ? `${code}（${zh}）` : code
 }
 function formatFailedAgentCodes(failed) {
   const list = parseSnapshotJson(failed, [])
