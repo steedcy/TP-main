@@ -11,6 +11,8 @@ import com.airport.ai.config.WebMvcAuthorizationConfig;
 import com.airport.ai.device.DeviceController;
 import com.airport.ai.device.DeviceCredentialService;
 import com.airport.ai.device.DeviceService;
+import com.airport.ai.planning.PlanningModelConfigController;
+import com.airport.ai.planning.PlanningModelConfigService;
 import com.airport.ai.task.TaskController;
 import com.airport.ai.event.TaskEventService;
 import com.airport.ai.task.TaskService;
@@ -28,11 +30,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** DEF-S3-072：无权角色对其他写接口的缺字段请求也先得403并留痕；有权角色仍做参数校验。 */
-@WebMvcTest({DeviceController.class, TaskController.class})
+@WebMvcTest({DeviceController.class, TaskController.class, PlanningModelConfigController.class})
 @Import({SecurityConfig.class, AccessDeniedHandlerImpl.class, AuthEntryPoint.class,
         TokenAuthenticationFilter.class, DeviceTokenAuthenticationFilter.class, GlobalExceptionHandler.class,
         PreAuthorizeInterceptor.class, WebMvcAuthorizationConfig.class})
@@ -43,6 +46,7 @@ class WriteEndpointAuthorizationOrderTest {
     @Autowired MockMvc mvc;
     @MockBean DeviceService deviceService;
     @MockBean DeviceCredentialService deviceCredentialService;
+    @MockBean PlanningModelConfigService planningModelConfigService;
     @MockBean TaskService taskService;
     @MockBean TaskEventService taskEventService;
     @MockBean CurrentUser currentUser;
@@ -122,5 +126,33 @@ class WriteEndpointAuthorizationOrderTest {
         mvc.perform(post("/api/v1/tasks/1/terminate").header("Authorization", "Bearer op")
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void planningModelUpdateAllowsSystemAdminAndBlocksConfigAdminAndOperator() throws Exception {
+        login("sa", 1L, "SYSTEM_ADMIN");
+        login("ca", 5L, "CONFIG_ADMIN");
+        login("op", 7L, "OPERATOR");
+        when(planningModelConfigService.update(any(), any())).thenReturn(java.util.Map.of("ok", true));
+
+        mvc.perform(put("/api/v1/system-settings/planning-models")
+                        .header("Authorization", "Bearer sa")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(put("/api/v1/system-settings/planning-models")
+                        .header("Authorization", "Bearer ca")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(2003));
+
+        mvc.perform(put("/api/v1/system-settings/planning-models")
+                        .header("Authorization", "Bearer op")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(2003));
     }
 }

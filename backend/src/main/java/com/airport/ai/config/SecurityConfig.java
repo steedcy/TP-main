@@ -88,7 +88,7 @@ public class SecurityConfig {
                         "/api/v1/system-settings/planning-models",
                         "/api/v1/system-settings/planning-models/**").hasAnyRole("CONFIG_ADMIN", "SYSTEM_ADMIN", "OPERATOR")
                 .requestMatchers("/api/v1/system-settings/planning-models",
-                        "/api/v1/system-settings/planning-models/**").hasRole("CONFIG_ADMIN")
+                        "/api/v1/system-settings/planning-models/**").hasRole("SYSTEM_ADMIN")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(tokenAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
