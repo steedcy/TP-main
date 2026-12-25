@@ -187,7 +187,7 @@ class MultiModelPlanningConfigTest {
     }
 
     @Test
-    void controllerPermissionsRestrictUpdateToConfigAdminOnly() throws Exception {
+    void controllerPermissionsRestrictUpdateToSystemAdminOnly() throws Exception {
         Method getMethod = PlanningModelConfigController.class.getMethod("get");
         Method updateMethod = PlanningModelConfigController.class.getMethod("update", PlanningModelConfigService.UpdateRequest.class);
         Method logsMethod = PlanningModelConfigController.class.getMethod(
@@ -209,7 +209,7 @@ class MultiModelPlanningConfigTest {
         assertTrue(logsAuth.value().contains("OPERATOR"));
 
         assertNotNull(updateAuth);
-        assertEquals("hasRole('CONFIG_ADMIN')", updateAuth.value());
+        assertEquals("hasRole('SYSTEM_ADMIN')", updateAuth.value());
     }
 
     @Test

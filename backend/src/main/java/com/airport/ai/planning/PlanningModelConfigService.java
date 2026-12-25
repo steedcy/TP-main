@@ -57,6 +57,9 @@ public class PlanningModelConfigService {
     private final byte[] cipherKey;
     private final int defaultMaxTokens;
     private final long defaultPerModelTimeoutMs;
+    private final String defaultEnvQwenKey;
+    private final String defaultEnvMoonshotKey;
+    private final String defaultEnvFallbackKey;
 
     @Value("${app.planning-model.fallback.active-mode:AUTO_FAILOVER}")
     private String defaultActiveMode = FailoverChatClient.MODE_AUTO_FAILOVER;
@@ -130,6 +133,9 @@ public class PlanningModelConfigService {
                         claudeTimeoutMs, primaryTimeoutMs, totalTimeoutMs);
         String effectiveQwenUrl = (qwenBaseUrl == null || qwenBaseUrl.isBlank()) ? DEFAULT_QWEN_BASE_URL : qwenBaseUrl.trim();
         String effectiveQwenKey = qwenApiKey == null ? "" : qwenApiKey.trim();
+        this.defaultEnvQwenKey = effectiveQwenKey;
+        this.defaultEnvMoonshotKey = moonshotApiKey == null ? "" : moonshotApiKey.trim();
+        this.defaultEnvFallbackKey = claudeApiKey == null ? "" : claudeApiKey.trim();
         List<FailoverChatClient.ManagedSlot> defaults = buildDefaultSlots(
                 effectiveQwenUrl, effectiveQwenKey, claudeBaseUrl, claudeApiKey, claudeModel);
         this.failoverClient.configureModels(defaults,
@@ -184,8 +190,11 @@ public class PlanningModelConfigService {
                     String id = (entry.id() == null || entry.id().isBlank())
                             ? "model-" + UUID.randomUUID().toString().substring(0, 8)
                             : entry.id().trim();
+                    String effectiveKey = (decryptedKey != null && !decryptedKey.isBlank())
+                            ? decryptedKey
+                            : resolveEnvFallbackKey(id, entry.baseUrl());
                     loaded.add(createSlot(id, entry.displayName(), entry.baseUrl(), entry.model(),
-                            decryptedKey == null ? "" : decryptedKey,
+                            effectiveKey,
                             entry.enabled() == null || entry.enabled()));
                 }
                 if (!loaded.isEmpty()) {
@@ -219,6 +228,21 @@ public class PlanningModelConfigService {
         } catch (Exception ex) {
             LOG.warn("Skipped loading persisted planning model settings: {}", ex.getMessage());
         }
+    }
+
+    private String resolveEnvFallbackKey(String slotId, String baseUrl) {
+        String idLower = slotId == null ? "" : slotId.toLowerCase(java.util.Locale.ROOT);
+        String urlLower = baseUrl == null ? "" : baseUrl.toLowerCase(java.util.Locale.ROOT);
+        if (idLower.startsWith("fallback") || idLower.contains("claude") || urlLower.contains("axuremart")) {
+            return defaultEnvFallbackKey;
+        }
+        if (idLower.startsWith("qwen") || urlLower.contains("qianwen") || urlLower.contains("dashscope")) {
+            return !defaultEnvQwenKey.isBlank() ? defaultEnvQwenKey : defaultEnvMoonshotKey;
+        }
+        if (!defaultEnvMoonshotKey.isBlank()) {
+            return defaultEnvMoonshotKey;
+        }
+        return defaultEnvQwenKey;
     }
 
     private void syncLegacyClients(List<FailoverChatClient.ManagedSlot> slots) {

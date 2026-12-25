@@ -22,5 +22,8 @@ public interface BaselineTemplateMapper {
 
     int insert(BaselineTemplate template);
     int update(BaselineTemplate template);
+    int softDelete(@Param("id") Long id,
+                   @Param("updatedBy") String updatedBy,
+                   @Param("deletedAt") LocalDateTime deletedAt);
     int deleteById(Long id);
 }

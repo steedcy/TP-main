@@ -20,6 +20,8 @@ public class BaselineTemplate {
     private LocalDateTime createdAt = LocalDateTime.now();
     private LocalDateTime updatedAt = LocalDateTime.now();
     private String updatedBy;
+    private Boolean deleted = false;
+    private LocalDateTime deletedAt;
     /** 最近一次试运行通过时间（DEF-S3-097） */
     private LocalDateTime lastDryRunPassedAt;
 
@@ -45,6 +47,10 @@ public class BaselineTemplate {
     public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
     public String getUpdatedBy() { return updatedBy; }
     public void setUpdatedBy(String updatedBy) { this.updatedBy = updatedBy; }
+    public Boolean getDeleted() { return deleted; }
+    public void setDeleted(Boolean deleted) { this.deleted = deleted; }
+    public LocalDateTime getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
     public LocalDateTime getLastDryRunPassedAt() { return lastDryRunPassedAt; }
     public void setLastDryRunPassedAt(LocalDateTime lastDryRunPassedAt) { this.lastDryRunPassedAt = lastDryRunPassedAt; }
 }

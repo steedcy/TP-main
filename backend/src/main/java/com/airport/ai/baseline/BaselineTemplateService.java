@@ -312,11 +312,8 @@ public class BaselineTemplateService {
         if ("ENABLED".equals(template.getTemplateStatus())) {
             throw new BusinessException(ErrorCode.ENABLED_TEMPLATE_CANNOT_DELETE);
         }
-        if (planVersionMapper != null && planVersionMapper.countByBaselineTemplateId(template.getId()) > 0) {
-            throw new BusinessException(ErrorCode.TEMPLATE_IN_USE);
-        }
         Map<String, Object> before = templateSummary(template);
-        mapper.deleteById(template.getId());
+        mapper.softDelete(template.getId(), operator.getUsername(), LocalDateTime.now());
         Map<String, Object> deleteDetail = new LinkedHashMap<>();
         deleteDetail.put("action", "DELETE");
         deleteDetail.put("before", before);

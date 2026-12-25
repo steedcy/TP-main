@@ -7,8 +7,17 @@
         show-icon
         style="margin-bottom: 16px"
         message="只读查看模式"
-        description="当前角色仅具备查看规划模型配置与查询模型调用明细的权限；修改模型配置、API Key 或调整调用顺位仅配置管理员（CONFIG_ADMIN）可操作。"
+        description="当前角色仅具备查看规划模型配置与查询模型调用明细的权限；修改模型配置、API Key 或调整调用顺位仅系统管理员（SYSTEM_ADMIN）可操作。"
         data-testid="readonly-banner"
+      />
+      <a-alert
+        v-if="!loading && hasNoConfiguredApiKey"
+        type="error"
+        show-icon
+        style="margin-bottom: 16px"
+        message="当前所有已启用规划模型均未配置有效 API Key"
+        description="未配置可用 API Key 时，开放式任务将无法调用外部规划模型并自动降级至基线模板执行。请由系统管理员（admin）在下方列表点击对应模型的“编辑”填入 API Key 并保存应用，或在服务器 .env 中配置 DASHSCOPE_API_KEY / FALLBACK_MODEL_API_KEY 实现更新部署自动保留。"
+        data-testid="no-api-key-banner"
       />
       <a-alert
         type="info"
@@ -309,7 +318,12 @@ import { useAuthStore } from '../../store/auth'
 import ModelCallDetailView from '../../components/ModelCallDetailView.vue'
 
 const authStore = useAuthStore()
-const canEdit = computed(() => authStore.role === 'CONFIG_ADMIN')
+const canEdit = computed(() => authStore.role === 'SYSTEM_ADMIN')
+const hasNoConfiguredApiKey = computed(() => {
+  const enabledModels = (form.models || []).filter((m) => m.enabled !== false)
+  if (!enabledModels.length) return true
+  return enabledModels.every((m) => !m.apiKeyConfigured && !String(m.apiKey || '').trim())
+})
 const canViewTaskDetail = computed(() => authStore.role === 'OPERATOR' || authStore.role === 'SYSTEM_ADMIN')
 
 const loading = ref(false)

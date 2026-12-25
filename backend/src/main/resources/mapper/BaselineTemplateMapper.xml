@@ -14,28 +14,30 @@
         <result column="created_at" property="createdAt"/>
         <result column="updated_at" property="updatedAt"/>
         <result column="updated_by" property="updatedBy"/>
+        <result column="deleted" property="deleted"/>
+        <result column="deleted_at" property="deletedAt"/>
     </resultMap>
 
     <sql id="Columns">
         id, template_name, task_family, is_preset, input_params, steps, template_version,
-        template_status, created_at, updated_at, updated_by
+        template_status, created_at, updated_at, updated_by, deleted, deleted_at
     </sql>
 
     <select id="findById" resultMap="BaselineTemplateResult">
-        SELECT <include refid="Columns"/> FROM baseline_templates WHERE id = #{id}
+        SELECT <include refid="Columns"/> FROM baseline_templates WHERE id = #{id} AND deleted = FALSE
     </select>
 
     <select id="findAll" resultMap="BaselineTemplateResult">
-        SELECT <include refid="Columns"/> FROM baseline_templates ORDER BY id
+        SELECT <include refid="Columns"/> FROM baseline_templates WHERE deleted = FALSE ORDER BY id
     </select>
 
     <select id="existsByTemplateName" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM baseline_templates WHERE template_name = #{templateName})
+        SELECT EXISTS(SELECT 1 FROM baseline_templates WHERE template_name = #{templateName} AND deleted = FALSE)
     </select>
 
     <select id="findByTaskFamilyAndTemplateStatus" resultMap="BaselineTemplateResult">
         SELECT <include refid="Columns"/> FROM baseline_templates
-        WHERE task_family = #{taskFamily} AND template_status = #{templateStatus}
+        WHERE task_family = #{taskFamily} AND template_status = #{templateStatus} AND deleted = FALSE
     </select>
 
     <select id="findLatestDryRunPassedTime" resultType="java.time.LocalDateTime">
@@ -65,6 +67,15 @@
             updated_at = #{updatedAt},
             updated_by = #{updatedBy}
         WHERE id = #{id}
+    </update>
+
+    <update id="softDelete">
+        UPDATE baseline_templates SET
+            deleted = TRUE,
+            deleted_at = #{deletedAt},
+            updated_at = #{deletedAt},
+            updated_by = #{updatedBy}
+        WHERE id = #{id} AND deleted = FALSE
     </update>
 
     <delete id="deleteById">

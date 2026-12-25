@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 规划模型配置与调用明细接口：
- * CONFIG_ADMIN 可查看与修改配置；SYSTEM_ADMIN 与 OPERATOR 仅可查看配置与查询调用明细。
+ * 规划模型配置与调用明细接口（对应 SRS V2.0.1 5.1.4）：
+ * SYSTEM_ADMIN 可查看与修改配置；CONFIG_ADMIN 与 OPERATOR 仅可查看配置与查询调用明细。
  */
 @RestController
 @RequestMapping("/api/v1/system-settings/planning-models")
@@ -41,7 +41,7 @@ public class PlanningModelConfigController {
     }
 
     @PutMapping
-    @PreAuthorize("hasRole('CONFIG_ADMIN')")
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
     public ApiResponse<Map<String, Object>> update(@RequestBody PlanningModelConfigService.UpdateRequest request) {
         return ApiResponse.ok(service.update(request, currentUser.get()));
     }

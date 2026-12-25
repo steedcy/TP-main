@@ -119,21 +119,20 @@ class BaselineTemplateRound8Test {
     }
 
     @Test
-    void deleteRejectsTemplateReferencedByPlanVersionsWith409() {
+    void deleteSoftDeletesDryRunReferencedNonPresetDisabledTemplate() {
         BaselineTemplateService service = new BaselineTemplateService(
                 templateMapper, capabilityMapper, auditService, taskDefinitionService, planVersionMapper);
         BaselineTemplate tpl = new BaselineTemplate();
         tpl.setId(4L);
         tpl.setTemplateName("tpl-referenced");
         tpl.setIsPreset(false);
-        tpl.setTemplateStatus("DRY_RUN_PASSED");
+        tpl.setTemplateStatus("DISABLED");
+        tpl.setSteps("[]");
         when(templateMapper.findById(4L)).thenReturn(Optional.of(tpl));
         when(planVersionMapper.countByBaselineTemplateId(4L)).thenReturn(2L);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.delete(4L, operator()));
-        assertEquals(ErrorCode.TEMPLATE_IN_USE, ex.getErrorCode());
-        assertEquals(HttpStatus.CONFLICT, ex.getErrorCode().getHttpStatus());
-        assertTrue(ex.getMessage().contains("停用"));
+        service.delete(4L, operator());
+        verify(templateMapper).softDelete(eq(4L), eq("cfg-admin"), any());
         verify(templateMapper, never()).deleteById(any());
     }
 
@@ -151,7 +150,7 @@ class BaselineTemplateRound8Test {
         when(planVersionMapper.countByBaselineTemplateId(5L)).thenReturn(0L);
 
         service.delete(5L, operator());
-        verify(templateMapper).deleteById(5L);
+        verify(templateMapper).softDelete(eq(5L), eq("cfg-admin"), any());
     }
 
     @Test
