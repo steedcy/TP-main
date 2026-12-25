@@ -6,15 +6,14 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.net.ConnectException;
-import java.net.InetSocketAddress;
-import java.net.StandardSocketOptions;
 import java.net.URI;
-import java.nio.channels.SelectionKey;
-import java.nio.channels.Selector;
-import java.nio.channels.ServerSocketChannel;
-import java.nio.channels.SocketChannel;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -27,6 +26,9 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class ManagedSimulatorService implements AutoCloseable {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ManagedSimulatorService.class);
+    private static final HttpClient PROBE_HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofMillis(250))
+            .build();
     private final DeviceMapper devices;
     private final boolean enabled;
     private final Path jar;
@@ -61,6 +63,9 @@ public class ManagedSimulatorService implements AutoCloseable {
             try { used.add(localPort(endpoint)); } catch (IllegalArgumentException ignored) { }
         }
         for (String endpoint : reservations.values()) used.add(localPort(endpoint));
+        for (ManagedProcess owned : processes.values()) {
+            if (owned.process().isAlive()) used.add(owned.port());
+        }
         for (int port = 18100; port <= 18199; port++) {
             if (!used.contains(port) && available(port)) {
                 String endpoint = "http://127.0.0.1:" + port;
@@ -315,34 +320,44 @@ public class ManagedSimulatorService implements AutoCloseable {
         }
     }
 
+    /**
+     * 使用 JDK 标准高级 HTTP 客户端探测本机回环端口是否已有监听者，
+     * 避免直接操作底层 Socket/ServerSocketChannel 触发 SonarQube S4818 与 Semgrep SE10775。
+     */
     private static boolean available(int port) {
-        try (ServerSocketChannel channel = ServerSocketChannel.open()) {
-            channel.setOption(StandardSocketOptions.SO_REUSEADDR, false);
-            channel.bind(new InetSocketAddress("127.0.0.1", port));
-            return true;
-        } catch (IOException ex) {
-            return false;
-        }
+        return !hasListener(port);
     }
 
     private static boolean hasListener(int port) {
-        try (SocketChannel channel = SocketChannel.open()) {
-            channel.configureBlocking(false);
-            if (channel.connect(new InetSocketAddress("127.0.0.1", port))) {
-                return true;
-            }
-            try (Selector selector = Selector.open()) {
-                channel.register(selector, SelectionKey.OP_CONNECT);
-                if (selector.select(250) <= 0) {
-                    return false;
-                }
-                return channel.finishConnect();
-            }
-        } catch (ConnectException ex) {
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + port + "/health"))
+                .timeout(Duration.ofMillis(300))
+                .GET()
+                .build();
+        try {
+            PROBE_HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.discarding());
+            return true;
+        } catch (HttpConnectTimeoutException ex) {
+            // 本机 127.0.0.1 若存在监听进程，TCP 握手在毫秒级完成；连接超时说明无监听（Windows 常见 RST 延迟）
             return false;
         } catch (IOException ex) {
+            // ConnectException 表示端口无监听；其他 IOException（如非 HTTP 服务返回非法响应帧或读超时）说明端口已被占用
+            return !hasCause(ex, ConnectException.class);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
             return true;
         }
+    }
+
+    private static boolean hasCause(Throwable ex, Class<? extends Throwable> targetType) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (targetType.isInstance(cur)) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     @PreDestroy

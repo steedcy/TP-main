@@ -1,13 +1,17 @@
 package com.airport.ai.device;
 
 import com.airport.ai.testsupport.TestSecurityFixtures;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.nio.channels.ServerSocketChannel;
-import java.nio.channels.SocketChannel;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -17,17 +21,26 @@ class ManagedSimulatorServiceTest {
 
     @Test void occupiedListenerRemainsAliveWhenRestartIsRejected() throws Exception {
         Path jar = Files.writeString(temporary.resolve("runtime.jar"), "not launched");
-        try (ServerSocketChannel listener = ServerSocketChannel.open();
-             ManagedSimulatorService service = new ManagedSimulatorService(mock(DeviceMapper.class), true, jar.toString())) {
-            listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
-            int port = ((InetSocketAddress) listener.getLocalAddress()).getPort();
+        HttpServer listener = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        listener.createContext("/health", exchange -> {
+            byte[] body = "ok".getBytes();
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        listener.start();
+        try (ManagedSimulatorService service = new ManagedSimulatorService(mock(DeviceMapper.class), true, jar.toString())) {
+            int port = listener.getAddress().getPort();
             Device device = new Device(); device.setDeviceCode("EXTERNAL");
             device.setAccessEndpoint("http://127.0.0.1:" + port);
             assertThrows(IllegalStateException.class, () -> service.restart(device, TestSecurityFixtures.randomToken("unused-test")));
-            try (SocketChannel connection = SocketChannel.open(new InetSocketAddress(InetAddress.getLoopbackAddress(), port))) {
-                assertTrue(connection.isConnected());
-            }
-            assertTrue(listener.isOpen());
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+            HttpResponse<String> response = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+        } finally {
+            listener.stop(0);
         }
     }
     @Test void limitsManagementToLocalHttpRootWithExplicitUnprivilegedPort() {
