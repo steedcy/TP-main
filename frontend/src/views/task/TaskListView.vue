@@ -12,11 +12,11 @@
         <a-select-option v-for="d in allTaskDefinitions" :key="d.definitionCode" :value="d.definitionCode">{{ d.taskName }}</a-select-option>
       </a-select>
       <a-range-picker v-model:value="filterTimeRange" format="YYYY-MM-DD" value-format="YYYY-MM-DD" />
-      <a-button type="primary" @click="onFilterChange">查询</a-button>
+      <a-button type="primary" :loading="listLoading" @click="onFilterChange">查询</a-button>
       <a-button @click="handleReset">重置</a-button>
     </a-space>
 
-    <a-table :dataSource="list" :columns="columns" rowKey="id" :rowClassName="rowClassName"
+    <a-table :dataSource="list" :columns="columns" :loading="listLoading" rowKey="id" :rowClassName="rowClassName"
              :pagination="pagination" @change="handleTableChange">
       <template #bodyCell="{ column, record }">
         <template v-if="column.key === 'taskFamily'">
@@ -131,10 +131,14 @@
       </a-form>
     </a-modal>
 
-    <!-- 对应5.4.1：目标理解发现信息缺失时，逐条展示待补充问题；补充完成前不进入计划生成 -->
-    <a-modal v-model:open="clarifyVisible" title="补充信息" :confirmLoading="clarifying"
+    <!-- 对应5.4.1：目标理解发现信息缺失时，逐条展示待补充问题与当前补充轮次（第 1/3～3/3 轮）；补充完成前不进入计划生成 -->
+    <a-modal v-model:open="clarifyVisible" :title="`补充信息（第 ${clarifyRound}/${clarifyMaxRounds} 轮）`" :confirmLoading="clarifying"
              :okButtonProps="{ disabled: !allQuestionsAnswered }" @ok="handleClarifySubmit"
              @cancel="clarifyTaskId = null">
+      <div style="margin-bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+        <a-tag color="blue" data-testid="clarify-round-tag">当前补充轮次：第 {{ clarifyRound }} / {{ clarifyMaxRounds }} 轮</a-tag>
+        <span style="color: #8c8c8c; font-size: 12px">最多支持 {{ clarifyMaxRounds }} 轮补充，超限后任务将转待人工处理</span>
+      </div>
       <p>系统在目标理解中发现以下信息缺失，请逐条补充后重新提交：</p>
       <a-form layout="vertical">
         <a-form-item v-for="(q, idx) in clarifyQuestions" :key="idx" :label="q" :help="clarifyHint(q)">
@@ -178,6 +182,7 @@ import { listTaskDefinitions } from '../../api/taskDefinition'
 
 const route = useRoute()
 const list = ref([])
+const listLoading = ref(false)
 const submitVisible = ref(false)
 const filterStatus = ref(route.query.status)
 const filterTaskCode = ref('')
@@ -355,6 +360,8 @@ const clarifyVisible = ref(false)
 const clarifying = ref(false)
 const clarifyTaskId = ref(null)
 const clarifyQuestions = ref([])
+const clarifyRound = ref(1)
+const clarifyMaxRounds = ref(3)
 const clarifyAnswers = reactive({})
 
 const allQuestionsAnswered = computed(() =>
@@ -404,24 +411,29 @@ function handleReset() {
   filterGoalKeyword.value = ''
   filterStatus.value = undefined
   filterTaskFamily.value = undefined
-  filterTimeRange.value = null
+  filterTimeRange.value = recentDaysRange(7).map(formatDateOnly)
   pagination.current = 1
   fetchList()
 }
 
 async function fetchList() {
-  const params = buildListParams({
-    status: filterStatus.value,
-    taskCode: filterTaskCode.value,
-    taskFamily: filterTaskFamily.value,
-    goalKeyword: filterGoalKeyword.value,
-    range: filterTimeRange.value,
-    page: pagination.current,
-    size: pagination.pageSize
-  })
-  const resp = await listTasks(params)
-  list.value = resp.data.content || resp.data
-  pagination.total = resp.data.totalElements ?? resp.data.total ?? (Array.isArray(resp.data) ? resp.data.length : 0)
+  listLoading.value = true
+  try {
+    const params = buildListParams({
+      status: filterStatus.value,
+      taskCode: filterTaskCode.value,
+      taskFamily: filterTaskFamily.value,
+      goalKeyword: filterGoalKeyword.value,
+      range: filterTimeRange.value,
+      page: pagination.current,
+      size: pagination.pageSize
+    })
+    const resp = await listTasks(params)
+    list.value = resp.data.content || resp.data
+    pagination.total = resp.data.totalElements ?? resp.data.total ?? (Array.isArray(resp.data) ? resp.data.length : 0)
+  } finally {
+    listLoading.value = false
+  }
 }
 
 async function handleSubmit() {
@@ -500,6 +512,15 @@ function closeSubmitModalAndRefresh() {
 function openClarify(task) {
   clarifyTaskId.value = task.id
   clarifyQuestions.value = task.missingInfoQuestions || []
+  const maxRounds = Number(task.maxClarificationRounds) || 3
+  clarifyMaxRounds.value = maxRounds
+  if (Number.isInteger(task.clarificationRound) && task.clarificationRound > 0) {
+    clarifyRound.value = Math.min(maxRounds, task.clarificationRound)
+  } else {
+    const saved = task.sceneParams?.clarificationAnswers
+    const done = Array.isArray(saved) ? saved.length : (saved && typeof saved === 'object' ? 1 : 0)
+    clarifyRound.value = Math.min(maxRounds, done + 1)
+  }
   Object.keys(clarifyAnswers).forEach((key) => { delete clarifyAnswers[key] })
   clarifyQuestions.value.forEach((q) => { clarifyAnswers[q] = '' })
   clarifyVisible.value = true

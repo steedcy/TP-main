@@ -159,7 +159,7 @@
               <template #description>
                 <div class="stage-desc">
                   <span>业务场景：<b>{{ translateTaskFamily(currentTask?.taskFamily) }}</b></span>
-                  <span v-if="effectivePassengerPoint"> · 起点：{{ effectivePassengerPoint.label }}</span>
+                  <span v-if="passengerBasePoint"> · 起点：{{ passengerBasePoint.label }}</span>
                   <span v-if="effectiveViaPoint"> · 途经：{{ effectiveViaPoint.label }}</span>
                   <span v-if="effectiveDestPoint"> · 目标：{{ effectiveDestPoint.label }}</span>
                 </div>
@@ -1547,8 +1547,12 @@ function stopPlaybackLoop() {
 }
 
 function resetPlayback() {
+  if (mode.value !== 'playback') {
+    mode.value = 'playback'
+  }
   playbackPlaying.value = false
   stopPlaybackLoop()
+  passengerPickedUp.value = false
   playbackStep.value = 0
   playbackPhase.value = 'STAGE'
   playbackPhaseElapsedMs.value = 0
