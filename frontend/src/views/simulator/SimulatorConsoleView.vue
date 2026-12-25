@@ -88,6 +88,12 @@
           <a-tag :color="record.onlineStatus === 'ONLINE' ? 'green' : 'default'">{{ record.onlineStatus === 'ONLINE' ? '在线' : '离线' }}</a-tag>
           <a-tag>{{ record.workStatus === 'BUSY' ? '执行中' : '空闲' }}</a-tag>
         </template>
+        <template v-else-if="column.key === 'coordinate'">
+          <span v-if="record.positionX != null && record.positionY != null">
+            ({{ record.positionX }}, {{ record.positionY }})
+          </span>
+          <span v-else>—</span>
+        </template>
         <template v-else-if="column.key === 'scenario'">
           <a-tooltip :title="canControlSimulator ? '' : CONTROL_ROLE_TIP">
             <a-select
@@ -250,7 +256,14 @@ const typeLabels = {
   FLIGHT_DELAY_BOARD: '航延屏',
   MOBILE_ROBOT: '移动服务机器人'
 }
-const scenarioLabels = { SUCCESS: '正常成功', FAILED: '设备错误', TIMEOUT: '执行超时', NO_OBJECT: '无行李对象', LOST_TARGET: '目标丢失' }
+const scenarioLabels = {
+  SUCCESS: '正常成功',
+  FAILED: '执行失败',
+  TIMEOUT: '执行超时',
+  NO_FEEDBACK: '静默无反馈',
+  NO_OBJECT: '无待测物件',
+  LOST_TARGET: '陪同目标丢失'
+}
 const demos = [
   {
     key: 'flight', title: '航班变更与旅客引导',
@@ -285,6 +298,7 @@ const columns = [
   { title: '仿真设备', dataIndex: 'deviceName', key: 'deviceName' },
   { title: '模拟类型', key: 'type' },
   { title: '设备状态', key: 'state' },
+  { title: '坐标', key: 'coordinate', width: 130 },
   { title: '执行场景', key: 'scenario' },
   { title: '最后上报', key: 'reportedAt' },
   { title: '操作', key: 'actions', width: 300 }
@@ -307,10 +321,10 @@ const commandColumns = [
 
 function scenarioOptions(type) {
   const values = type === 'BAGGAGE_SCANNER'
-    ? ['SUCCESS', 'FAILED', 'TIMEOUT', 'NO_OBJECT']
+    ? ['SUCCESS', 'FAILED', 'TIMEOUT', 'NO_FEEDBACK', 'NO_OBJECT']
     : type === 'MOBILE_ROBOT'
-      ? ['SUCCESS', 'FAILED', 'TIMEOUT', 'LOST_TARGET']
-      : ['SUCCESS', 'FAILED', 'TIMEOUT']
+      ? ['SUCCESS', 'FAILED', 'TIMEOUT', 'NO_FEEDBACK', 'LOST_TARGET']
+      : ['SUCCESS', 'FAILED', 'TIMEOUT', 'NO_FEEDBACK']
   return values.map(value => ({ value, label: scenarioLabels[value] }))
 }
 

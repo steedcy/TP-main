@@ -78,9 +78,9 @@ public class SimulatorManagementController {
         DeviceAgent agent = requireAgent(device);
         String value = request.get("scenarioResult");
         Set<String> supported = switch (device.getSimulatedDeviceType()) {
-            case "BAGGAGE_SCANNER" -> Set.of("SUCCESS", "FAILED", "TIMEOUT", "NO_OBJECT");
-            case "MOBILE_ROBOT" -> Set.of("SUCCESS", "FAILED", "TIMEOUT", "LOST_TARGET");
-            default -> Set.of("SUCCESS", "FAILED", "TIMEOUT");
+            case "BAGGAGE_SCANNER" -> Set.of("SUCCESS", "FAILED", "TIMEOUT", "NO_FEEDBACK", "NO_OBJECT");
+            case "MOBILE_ROBOT" -> Set.of("SUCCESS", "FAILED", "TIMEOUT", "NO_FEEDBACK", "LOST_TARGET");
+            default -> Set.of("SUCCESS", "FAILED", "TIMEOUT", "NO_FEEDBACK");
         };
         if (value == null || !supported.contains(value)) throw new BusinessException(ErrorCode.PARAM_FORMAT_ERROR, "当前仿真类型不支持该场景结果");
         invoke(device, agent, "SIMULATOR_SCENARIO_CHANGED", value, () -> adapterClient.setSimulatorScenario(device, value));

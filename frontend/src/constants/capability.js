@@ -69,3 +69,101 @@ export const TEMPLATE_INTENTS = [
 export function templateIntentLabel(code) {
   return TEMPLATE_INTENTS.find(t => t.value === code)?.label || code
 }
+
+// 8 类标准能力协议固定参数兜底定义（对应 JSAICCSKCX-141，与后端能力模板协议保持一致）
+export const STANDARD_CAPABILITY_PARAMS = Object.freeze({
+  CAP_INFO_DISPLAY: {
+    inputParams: [
+      { name: 'contentType', type: 'String', required: true, defaultValue: 'TEXT', range: 'TEXT/IMAGE/VIDEO/HTML' },
+      { name: 'contentData', type: 'String', required: true, defaultValue: '引导信息提示', range: '展示内容文本' },
+      { name: 'displayDuration', type: 'Integer', required: true, defaultValue: '60', range: '5~300' }
+    ],
+    outputParams: [
+      { name: 'displayStatus', type: 'String', required: true },
+      { name: 'actualDuration', type: 'Integer', required: true },
+      { name: 'errorMessage', type: 'String', required: false }
+    ]
+  },
+  CAP_BAGGAGE_MEASURE: {
+    inputParams: [
+      { name: 'measureMode', type: 'String', required: true, defaultValue: 'AUTO', range: 'AUTO/MANUAL' },
+      { name: 'timeout', type: 'Integer', required: true, defaultValue: '30', range: '10~60' }
+    ],
+    outputParams: [
+      { name: 'length', type: 'Double', required: true },
+      { name: 'width', type: 'Double', required: true },
+      { name: 'height', type: 'Double', required: true },
+      { name: 'weight', type: 'Double', required: true },
+      { name: 'isOversize', type: 'Boolean', required: true },
+      { name: 'measureStatus', type: 'String', required: true },
+      { name: 'baggageInfo', type: 'String', required: true }
+    ]
+  },
+  CAP_OVERSIZE_ALERT: {
+    inputParams: [
+      { name: 'baggageInfo', type: 'String', required: true, defaultValue: '{"length":80,"width":55,"height":35,"weight":35}', range: '超规行李JSON信息' },
+      { name: 'alertLevel', type: 'String', required: true, defaultValue: 'WARNING', range: 'WARNING/ERROR' }
+    ],
+    outputParams: [
+      { name: 'alertId', type: 'String', required: true },
+      { name: 'reportStatus', type: 'String', required: true },
+      { name: 'reportTime', type: 'String', required: true }
+    ]
+  },
+  CAP_FLIGHT_UPDATE: {
+    inputParams: [
+      { name: 'flightNumber', type: 'String', required: true, defaultValue: 'CA1234', range: '航班号' },
+      { name: 'updateType', type: 'String', required: true, defaultValue: 'GATE_CHANGE', range: 'DELAY/EARLY/GATE_CHANGE/CANCEL' },
+      { name: 'updateContent', type: 'String', required: true, defaultValue: '航班登机口变更通知', range: '变更说明' },
+      { name: 'displayDuration', type: 'Integer', required: true, defaultValue: '60', range: '10~600' }
+    ],
+    outputParams: [
+      { name: 'publishStatus', type: 'String', required: true },
+      { name: 'publishTime', type: 'String', required: true }
+    ]
+  },
+  CAP_NAVIGATION: {
+    inputParams: [
+      { name: 'targetLocation', type: 'String', required: true, defaultValue: 'GATE_04', range: '目标点位编码' },
+      { name: 'routePreference', type: 'String', required: true, defaultValue: 'BARRIER_FREE', range: 'SHORTEST/BARRIER_FREE' }
+    ],
+    outputParams: [
+      { name: 'routeGenerated', type: 'Boolean', required: true },
+      { name: 'estimatedDistance', type: 'Double', required: true },
+      { name: 'estimatedDuration', type: 'Integer', required: true },
+      { name: 'waypointCount', type: 'Integer', required: true }
+    ]
+  },
+  CAP_ESCORT: {
+    inputParams: [
+      { name: 'targetLocation', type: 'String', required: true, defaultValue: 'GATE_04', range: '目标点位编码' },
+      { name: 'escortMode', type: 'String', required: true, defaultValue: 'LEAD', range: 'LEAD/FOLLOW' },
+      { name: 'maxDuration', type: 'Integer', required: true, defaultValue: '600', range: '60~1800' }
+    ],
+    outputParams: [
+      { name: 'arrivalStatus', type: 'String', required: true },
+      { name: 'actualDistance', type: 'Double', required: true },
+      { name: 'actualDuration', type: 'Integer', required: true }
+    ]
+  },
+  CAP_NOTIFICATION: {
+    inputParams: [
+      { name: 'notificationType', type: 'String', required: true, defaultValue: 'BOTH', range: 'VOICE/TEXT/BOTH' },
+      { name: 'notificationContent', type: 'String', required: true, defaultValue: '请现场服务人员协助引导旅客', range: '通知内容' },
+      { name: 'repeatCount', type: 'Integer', required: true, defaultValue: '1', range: '1~5' }
+    ],
+    outputParams: [
+      { name: 'notificationStatus', type: 'String', required: true },
+      { name: 'actualRepeatCount', type: 'Integer', required: true }
+    ]
+  },
+  CAP_SIM_STATUS: {
+    inputParams: [
+      { name: 'scenarioResult', type: 'String', required: true, defaultValue: 'SUCCESS', range: 'SUCCESS/FAILED/TIMEOUT/NO_FEEDBACK/NO_OBJECT/LOST_TARGET' }
+    ],
+    outputParams: [
+      { name: 'status', type: 'String', required: true },
+      { name: 'reportedAt', type: 'String', required: true }
+    ]
+  }
+})

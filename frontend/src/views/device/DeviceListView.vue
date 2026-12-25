@@ -125,8 +125,18 @@
         </a-form-item>
         <a-form-item label="位置坐标" name="positionY">
           <a-space>
-            <a-input-number v-model:value="form.positionX" placeholder="X (0~2000)" :min="0" :max="2000" style="width: 140px" />
+            <a-form-item-rest>
+              <a-input-number
+                id="form_item_positionX"
+                v-model:value="form.positionX"
+                placeholder="X (0~2000)"
+                :min="0"
+                :max="2000"
+                style="width: 140px"
+              />
+            </a-form-item-rest>
             <a-input-number
+              id="form_item_positionY"
               v-model:value="form.positionY"
               :placeholder="positionYPlaceholder"
               :min="positionYBounds.min"

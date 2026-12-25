@@ -118,7 +118,7 @@ import {
   listCapabilityTemplates, getCapabilityBoundary
 } from '../../api/devicetype'
 import { getDevice } from '../../api/device'
-import { capabilityLabel } from '../../constants/capability'
+import { capabilityLabel, STANDARD_CAPABILITY_PARAMS } from '../../constants/capability'
 import ParamTableEditor from '../../components/ParamTableEditor.vue'
 
 const route = useRoute()
@@ -212,13 +212,25 @@ const formRules = {
   capabilityType: [{ required: true, message: '请选择能力类型' }]
 }
 
+function lockRequiredByStandard(params, capabilityType, kind) {
+  const tpl = findTemplateByCapabilityType(capabilityType)
+  const refList = (tpl && tpl[kind]) || STANDARD_CAPABILITY_PARAMS[capabilityType]?.[kind] || []
+  const requiredNames = new Set(refList.filter(p => p.required === true).map(p => p.name))
+  return (params || []).map(p => ({
+    ...p,
+    locked: requiredNames.has(p.name) || (refList.length > 0 && p.required === true && requiredNames.has(p.name)),
+    __key: `k${paramKeySeq++}`
+  }))
+}
+
 function openForm(record) {
   isEdit.value = !!record
   if (record) {
     Object.assign(form, {
       capabilityCode: record.capabilityCode, capabilityName: record.capabilityName,
       capabilityType: record.capabilityType,
-      inputParams: withKeys(record.inputParams), outputParams: withKeys(record.outputParams),
+      inputParams: lockRequiredByStandard(record.inputParams, record.capabilityType, 'inputParams'),
+      outputParams: lockRequiredByStandard(record.outputParams, record.capabilityType, 'outputParams'),
       applicableCondition: record.applicableConditions, capabilityDescription: record.capabilityDescription,
       templateId: null
     })
@@ -242,8 +254,14 @@ function handleCapabilityTypeChange(capabilityType) {
     form.templateId = t.id
     form.inputParams = withTemplateParams(t.inputParams)
     form.outputParams = withTemplateParams(t.outputParams)
+    return
+  }
+  const fallback = STANDARD_CAPABILITY_PARAMS[capabilityType]
+  form.templateId = null
+  if (fallback) {
+    form.inputParams = withTemplateParams(fallback.inputParams)
+    form.outputParams = withTemplateParams(fallback.outputParams)
   } else {
-    form.templateId = null
     form.inputParams = []
     form.outputParams = []
   }
